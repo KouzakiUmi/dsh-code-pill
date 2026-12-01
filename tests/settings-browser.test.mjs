@@ -3,6 +3,7 @@ import { readFileSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { makeFont } from './fixtures/synthetic-font.mjs'
+import { injectReact } from './fixtures/react-page.mjs'
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright-core')
 const { CP_SETTINGS } = require('../src/settings-core.cjs')
@@ -14,9 +15,7 @@ try {
   page.on('pageerror', error => pageErrors.push(error.message))
   await page.route('https://code-pill.test/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<body style="font:14px system-ui;padding:24px;margin:0"><div id="settings"></div><p id="chat">真实聊天 <code>const count = 42</code> <code>settings.ts</code></p></body>' }))
   await page.goto('https://code-pill.test/')
-  for (const module of ['react', 'react-dom']) {
-    await page.addScriptTag({ content: readFileSync(require.resolve(module).replace(/index\.js$/, `umd/${module}.development.js`), 'utf8') })
-  }
+  await injectReact(page)
   // React is real; host primitives are structural doubles, not copies of their styling.
   await page.evaluate(() => {
     const h = React.createElement
@@ -42,7 +41,7 @@ try {
       const slotService = ctx.slots
       ctx.get = name => name === 'slots' ? slotService : undefined
       Object.defineProperty(ctx, 'slots', { get() { throw Error('cannot get slots without inject') } })
-      spec.factory(name => { if (name === 'react') return React; if (name === '@deepseek-ai/dsh-client-ui-primitives') return ui; throw Error(name) }).apply(ctx)
+      spec.factory(name => { if (name === 'react') return React; if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return ui; throw Error(name) }).apply(ctx)
       window.cleanup = () => disposers.reverse().forEach(off => off())
     } }
   })

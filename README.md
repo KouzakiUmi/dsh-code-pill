@@ -20,7 +20,7 @@ DeepSeek Harness 的对话外观插件：行内代码胶囊、语法色与文件
 </div>
 
 > [!NOTE]
-> **本页为 0.8.6 版本文档。** 字体能力分类与搜索、设置页、六套外观预设和自定义选项见 [更新记录](CHANGELOG.md)。main 与 npm 已发布包不自动等同；实际发布状态以 [npm](https://www.npmjs.com/package/dsh-code-pill) 与 [GitHub Releases](https://github.com/KouzakiUmi/dsh-code-pill/releases) 为准。推送 main 只构建验证包，不会自动发布 npm。
+> **本页为 0.8.7 版本文档。** 字体能力分类与搜索、设置页、六套外观预设和自定义选项见 [更新记录](CHANGELOG.md)。main 与 npm 已发布包不自动等同；实际发布状态以 [npm](https://www.npmjs.com/package/dsh-code-pill) 与 [GitHub Releases](https://github.com/KouzakiUmi/dsh-code-pill/releases) 为准。推送 main 只构建验证包，不会自动发布 npm。
 
 ## 快速开始
 
@@ -121,7 +121,7 @@ dsh plugin --profile <profile> update dsh-code-pill@file:<tarball 的绝对路�
 
 默认保留宿主代码块配色。内置预设按白色与 `#1e1e1e` 背景、合成胶囊背景和徽章背景审计，文字对比度达到 4.5:1；这不是对所有宿主主题和自定义颜色的保证。
 
-真实 Chrome 渲染、React 设置交互、Cordis 加载与卸载已有测试证据。验证分层：行内渲染在 Core `0.2.1-alpha.1` 有历史集成验证；当前 Core `0.2.1-alpha.2` 已在桌面 Profile 以本地未发布包、经独立 Chrome 连接真实宿主，完成设置入口、草稿隔离、保存与刷新恢复、文件图标和 41 个真实聊天 code 子节点身份保持的现场验证；生产 Electron 窗口本身尚未直接操作，其他 Core 与浏览器保持未知。包清单当前声明兼容 Core `0.2.1-rc.3`，该声明尚未在 `rc.3` 真实宿主现场重新验证。本地验收和 main 源码推送均不等于正式发布，不代表 npm `0.2.0` 已包含这些功能。宿主需提供设置 slot、React 和 UI primitives；能力不足时保留聊天渲染、按能力降级。完整范围见 [兼容性与权限边界](docs/compatibility.md)。
+真实 Chrome 渲染、React 设置交互、Cordis 加载与卸载已有测试证据。验证分层：行内渲染在 Core `0.2.1-alpha.1` 有历史集成验证；当前 Core `0.2.1-alpha.2` 已在桌面 Profile 以本地未发布包、经独立 Chrome 连接真实宿主，完成设置入口、草稿隔离、保存与刷新恢复、文件图标和 41 个真实聊天 code 子节点身份保持的现场验证；生产 Electron 窗口本身尚未直接操作，其他 Core 与浏览器保持未知。包清单当前声明兼容 Core `0.2.3-alpha.3`，该声明以安装树源码契约核对与隔离浏览器测试为依据，尚未在该版本真实宿主现场重新验证。本地验收和 main 源码推送均不等于正式发布，不代表 npm `0.2.0` 已包含这些功能。宿主需提供设置 slot、React 和 UI primitives；能力不足时保留聊天渲染、按能力降级。完整范围见 [兼容性与权限边界](docs/compatibility.md)。
 
 ## 进一步了解
 

@@ -1,6 +1,6 @@
 # 开发与验证
 
-本文描述当前工作区 **0.8.6** 的源码与交付流程；实际发布状态以 registry 和 GitHub Release 为准。包版本字段见 [package.json](../package.json)；产品约定见 [DESIGN.md](../DESIGN.md)，验证边界见 [兼容性说明](compatibility.md)。
+本文描述当前工作区 **0.8.7** 的源码与交付流程；实际发布状态以 registry 和 GitHub Release 为准。包版本字段见 [package.json](../package.json)；产品约定见 [DESIGN.md](../DESIGN.md)，验证边界见 [兼容性说明](compatibility.md)。
 
 ## 环境与完整自检
 
@@ -49,7 +49,7 @@ node scripts/prepare-release.mjs
 | [display-smooth.test.mjs](../tests/display-smooth.test.mjs) | 真实 React/Chromium 的回复分块揭示、逐帧字符增长、8px 滚动上限、结束排空、手动滚动、默认关闭、开关与卸载恢复、减少动态效果，滚动所有权（宿主跟随时插件零滚动写入，宿主让出时由插件受 8px 约束补位），块级结构不先于文字出现，进入会话不重播既有正文，以及宿主重排节点结构时不重播已显示文字、同批新内容仍逐帧揭示、未揭示完的重排保持进度；宿主条目和滚动端口为结构替身 |
 | [color-audit.mjs](../scripts/color-audit.mjs) | 所有预设深浅主题的页面/合成胶囊/徽章对比度、角色明度差、绿色盲模拟混淆对 |
 
-浏览器测试使用 `playwright-core` 驱动已安装的 Chrome，默认 `BROWSER_CHANNEL=chrome`；可设置 `BROWSER_CHANNEL=msedge` 使用已安装的 Edge。这不代表 Edge 已进入实际验证矩阵。预览图写入 `dist/`，包括行内代码与设置页深浅布局；它们是测试夹具截图，不是生产 DSH 全页截图。
+浏览器测试使用 `playwright-core` 驱动已安装的 Chrome，默认 `BROWSER_CHANNEL=chrome`；可设置 `BROWSER_CHANNEL=msedge` 使用已安装的 Edge。这不代表 Edge 已进入实际验证矩阵。需要真实 React 的浏览器测试经 [react-page.mjs](../tests/fixtures/react-page.mjs) 注入：devDependencies 与宿主客户端同版（React 19.3.1），React 19 无 UMD 构建，故按 CJS 依赖链（react → scheduler → react-dom 共享层 → react-dom/client）包装注入，`flushSync` 自共享层补齐。预览图写入 `dist/`，包括行内代码与设置页深浅布局；它们是测试夹具截图，不是生产 DSH 全页截图。
 
 可选的新词刷入合成性能对照（只访问路由拦截的隔离页面，不连接生产 DSH）：
 

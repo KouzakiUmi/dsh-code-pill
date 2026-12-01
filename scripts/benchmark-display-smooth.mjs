@@ -6,12 +6,11 @@
 // Synthetic isolated page only (route-intercepted); not a production DSH smoothness acceptance.
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
+import { injectReact } from '../tests/fixtures/react-page.mjs'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright-core')
 const bundle = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
-const react = readFileSync(require.resolve('react').replace(/index\.js$/, 'umd/react.development.js'), 'utf8')
-const reactDom = readFileSync(require.resolve('react-dom').replace(/index\.js$/, 'umd/react-dom.development.js'), 'utf8')
 
 const CHUNKS = +(process.env.CHUNKS || 160)
 const CONFIGS = (process.env.CONFIGS || 'off,on').split(',')
@@ -32,8 +31,7 @@ try {
       </style><main id="port" data-conversation-scroll><div id="chat"></div></main>`
     }))
     await page.goto('https://smooth-perf.test/')
-    await page.addScriptTag({ content: react })
-    await page.addScriptTag({ content: reactDom })
+    await injectReact(page)
     await page.evaluate(enabled => {
       const nativeRaf = requestAnimationFrame.bind(window), nativeTimeout = setTimeout.bind(window)
       const stats = { observerCallbacks: 0, observerMs: 0, observerMaxMs: 0, rafCallbacks: 0, rafMs: 0, rafMaxMs: 0, charSplits: 0, charSplitChars: 0, nvWrites: 0, nvChars: 0, measuring: false }
@@ -81,7 +79,7 @@ try {
         }
         spec.factory(name => {
           if (name === 'react') return React
-          if (name === '@deepseek-ai/dsh-client-ui-primitives') return { Button: 'button', Switch: 'button', Input: 'input' }
+          if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return { Button: 'button', Switch: 'button', Input: 'input' }
           throw Error('unexpected require: ' + name)
         }).apply(ctx)
       } }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.7
+
+- 兼容：按本机 Core `0.2.3-alpha.3`（壳 2.0.25-next，Cordis 4.2.0-alpha.2，宿主客户端 React 19.3.1）完成升级适配。逐项对照宿主升级指南（`0.2.2-rc.3` → `0.2.3-alpha.2` 五段）中与 Web Client 相关的破坏性变更，并按安装树源码复核：React 19 运行时（插件仅用 `createElement`/`useState`/`useSyncExternalStore`，均保留）、ui-primitives/ui-slots/ui-dockkit 改为 `immediately` 动态插件包（宿主保证浏览器模块表两种写法等价）、Factory/hoc/list 三处新增 DOM 包裹层不影响插件依赖的 keyed `conversation.chat.node` 出口与插件自有命名空间选择器、浏览器 `apply` 接收 SyncedConfig、`settings.section` 注册保留、ToolRow 三属性、DisclosureRow 三层、think 行标记、`fileMention`/`fileLink`/`data-ref-chip`/PathLabel、搜索容器与 `line`/`filePath` 局部名、`data-chat-flow(-kind)`、跟随标记与滚动端口、`assistant-step`、`--dsw-alias-*` 令牌、`slots` 的 inject/entries/register 与 `slots/changed`、`StoredEntry` 的 `component`/`options.key` 均保留；宿主已将 `apply_patch` 归入 `data-variant="edit"`，动作行分类与路径变体无需新增映射。清单 `dshReleases` 由 `0.2.2-rc.3` 更新为 `0.2.3-alpha.3`。
+- 变更：ui-primitives 引用从包根迁移到官方推荐写法 `@deepseek-ai/dsh-client-ui-primitives/client`；宿主对包根与 `/client` 的浏览器模块表导出等价，包根实体导出将逐步缩减。
+- 变更：测试夹具 devDependencies 升级到与宿主一致的 React 19.3.1。React 19 移除 UMD 构建后，新增 `tests/fixtures/react-page.mjs` 按 CJS 依赖链（react → scheduler → react-dom 共享层 → react-dom/client）包装注入真实 React，`flushSync` 自 react-dom 共享层补齐；浏览器测试与 `scripts/benchmark-display-smooth.mjs` 基准统一改经该夹具注入，13 个测试套件在 React 19 下全部通过。
+
 ## 0.8.6
 
 - 性能：聊天文件路径的子树对账不再遍历全会话装饰表。同批嵌套的子树 scope 合并为最外层，候选收集由五遍选择器合并为单遍组合选择器，旧装饰按子树内的装饰类名定位对账；工具行首个 disclosure-row 查询在单次 flush 内缓存，候选判定对无适配器标记的普通元素先走类名/属性快路径。合成重渲染基准（每批替换正文子树 + 周期性新增工具行 ×60 批）中 `contains()` 调用从 43.5k（160 工具行）／105.1k（400 工具行）降到 720（两档相同），path 管线 RAF 耗时 9.6ms／16.1ms → 6.0ms／5.3ms，开销不再随会话长度增长。

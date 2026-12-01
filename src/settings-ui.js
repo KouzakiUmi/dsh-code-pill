@@ -54,7 +54,7 @@ function installSettings(ctx, store, fontStore) {
   var React, ui;
   try {
     React = require('react');
-    ui = require('@deepseek-ai/dsh-client-ui-primitives');
+    ui = require('@deepseek-ai/dsh-client-ui-primitives/client');
   } catch (err) {
     console.warn('dsh-code-pill: settings UI modules unavailable', err);
     return function () {};
