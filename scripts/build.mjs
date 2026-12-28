@@ -41,5 +41,7 @@ if (/__(?:TOKENIZER|PATH_RENDERER|THINK_INK|ROW_TINT|DISPLAY_SMOOTH|SETTINGS_COR
 }
 
 mkdirSync(join(root, 'lib'), { recursive: true })
-writeFileSync(join(root, 'lib/client.js'), out, 'utf8')
-console.log(`dsh-code-pill: wrote lib/client.js (${out.length} bytes)`)
+// 兼容同一工作树中来自 Windows checkout 的 CRLF 与新改动的 LF。
+const bundle = out.replace(/\r\n/g, '\n')
+writeFileSync(join(root, 'lib/client.js'), bundle, 'utf8')
+console.log(`dsh-code-pill: wrote lib/client.js (${Buffer.byteLength(bundle)} bytes)`)

@@ -1,19 +1,32 @@
 # 兼容性与权限边界
 
-本文针对 **0.8.7** 的代码。六套预设、自定义色板、双 Tab 设置页、图标、字体与持久化能力自 `0.3.0` 起提供，字体能力分类与搜索自 `0.4.0` 起提供；[package.json](../package.json) 的版本字段不构成已发布的证据，实际发布状态以 registry 和 GitHub Release 为准。开发入口见 [开发与验证](development.md)，行为约定见 [DESIGN.md](../DESIGN.md)。
+本文针对 **0.8.8** 的代码。六套预设、自定义色板、双 Tab 设置页、图标、字体与持久化能力自 `0.3.0` 起提供，字体能力分类与搜索自 `0.4.0` 起提供；[package.json](../package.json) 的版本字段不构成已发布的证据，实际发布状态以 registry 和 GitHub Release 为准。开发入口见 [开发与验证](development.md)，行为约定见 [DESIGN.md](../DESIGN.md)。
 
-## 已知证据，不扩大结论
+## 2026-12-28 本机 Core `0.4.0-rc.1` 核验
+
+工作区清单保留 `0.2.3-alpha.3`，新增 `0.4.0-rc.1` 为 compatible。版本以 `DSH NEXT/resources/app.asar` 内 `desktop-runtime.json` 的 `release.dshVersion` 为准。桌面壳为 `2.0.30-next`，Electron 为 `44.11.5`，Cordis 为 `4.3.0`，React 为 `19.3.1`。本次未安装或发布工作区包。
+
+| 证据 | 核验范围 |
+| --- | --- |
+| 本机安装源码 | `client-modules` 的工厂和 `/client` 模块解析、primitives 的 Button/Switch/Input 导出、`settings.section` 列表、`conversation.chat.node` keyed 条目、渲染器读取 `entry.component` 和 `slots/changed` 通知仍可用。`ToolRow` 保留行根属性，`apply_patch` 归入 edit，多文件可打开目标用 `button.fileTargetLink`。已核对 DisclosureRow、PathLabel、fileMention、引用芯片与代码栏标记。 |
+| 回复和滚动 | `AssistantNodeView.tsx` 用 running 状态设置 streaming，`AssistantMarkdown.tsx` 把 `data-streaming` 写在回复根上。`ReasoningRow.tsx` 在 think 行内也用它标记摘要，`ReasoningContent.tsx` 请求 compact Markdown。`ChatView.tsx` 的跟随标记在 `data-chat-flow` 外层，`ConversationContent.tsx` 保留 `data-conversation-scroll`。 |
+| 安装包模块执行 | [本机检查](../scripts/check-installed-core.mjs) 使用同一 ASAR 的 Cordis 和纯 TS SlotCore。真实 fiber 激活与卸载、注册设置项、延迟注册和撤销助手条目、重新注册及卸载还原均通过。注入桥接、控件和 DOM 用测试桩。 |
+| 隔离浏览器 | Chrome `159.0.8154.113` 与 React `19.3.1`，复刻上述结构并验证流式正文、思考区、滚动所有权、多文件按钮、设置与资源清理。 |
+
+RC1 的生产 Electron 聊天与设置整页、真实 Shiki 重排、滚动手势和第三方回复包装组合尚未现场验收。结构探针只覆盖列出的安装版本，插件仍依赖宿主提供可写条目及稳定的局部类名。
+
+## 历史证据及验证边界
 
 | 层级 | 已知事实 | 不能据此声称 |
 | --- | --- | --- |
-| 历史 DSH 集成 | 原有行内渲染在 Core `0.2.1-alpha.1` / Cordis `4.0.5-alpha.1` 上有历史验证；包清单（`dsh.compatibility.dshReleases`）当前标记 Core `0.2.3-alpha.3`（桌面运行时 `desktop-runtime.json` 所载 dshVersion，壳 `2.0.25-next`，Cordis `4.2.0-alpha.2`，宿主客户端 React 19.3.1）为 compatible，依据 0.8.7 的安装树源码契约核对与隔离浏览器测试，真实宿主整页验收另行记录 | Core `0.2.3-alpha.3` 已完成真实宿主整页验收；旧 Core 或其他 Core 自动兼容 |
-| 当前宿主现场 | 桌面 Profile 安装本地未发布包、独立 Chrome 连接真实宿主（Core `0.2.1-alpha.2`）：设置 slots 入口、草稿隔离、保存实际聊天色板、三个真实文件节点的图标、语法关闭后 Range 清空、导出 JSON、刷新恢复均通过；41 个真实聊天 code 子节点身份未被改写；深/浅标题颜色与宿主正文对齐 | 生产 Electron 窗口本身已被直接操作；npm `0.2.0` 已包含这些功能 |
+| 历史 DSH 集成 | 原有行内渲染在 Core `0.2.1-alpha.1` / Cordis `4.0.5-alpha.1` 上有历史验证；包清单（`dsh.compatibility.dshReleases`）在 0.8.7 标记 Core `0.2.3-alpha.3`（桌面运行时 `desktop-runtime.json` 所载 dshVersion，壳 `2.0.25-next`，Cordis `4.2.0-alpha.2`，宿主客户端 React 19.3.1）为 compatible，依据 0.8.7 的安装树源码契约核对与隔离浏览器测试，真实宿主整页验收另行记录 | Core `0.2.3-alpha.3` 已完成真实宿主整页验收；旧 Core 或其他 Core 自动兼容 |
+| 历史宿主现场 | 桌面 Profile 安装本地未发布包、独立 Chrome 连接真实宿主（Core `0.2.1-alpha.2`）：设置 slots 入口、草稿隔离、保存实际聊天色板、三个真实文件节点的图标、语法关闭后 Range 清空、导出 JSON、刷新恢复均通过；41 个真实聊天 code 子节点身份未被改写；深/浅标题颜色与宿主正文对齐 | 生产 Electron 窗口本身已被直接操作；npm `0.2.0` 已包含这些功能 |
 | 浏览器渲染 | 真实 Chrome 测试检查最终 bundle 的颜色、Highlight ranges、徽章、主题、动态节点与卸载；新增设置/动态测试已在本机通过 | 所有浏览器、桌面壳、宿主主题都通过；测试夹具等于生产消息页 |
 | 设置页测试 | [settings-browser.test.mjs](../tests/settings-browser.test.mjs) 使用真实 React/ReactDOM，Button、Switch、Input 和 slots 为结构测试替身；新增保存栏验证使用嵌套 overflow 滚动容器，检查宽屏／窄屏下滚到下方和表单末尾仍能保存 | 控件样式等于生产宿主真实控件；顶部吸附已部署到生产实例；完整设置导航、生产 Shiki 高亮器已端到端验证 |
 | Cordis 生命周期 | 已使用本机实际安装的 Cordis 入口运行 [client-smoke.test.mjs](../tests/client-smoke.test.mjs)，真实 fiber 加载与卸载检查通过；DOM 为最小桩 | 此测试覆盖真实 settings.section、宿主所有服务、热更新的全部现场行为 |
-| 当前 DSH 安装 | 上述现场验证使用本地未发布的工作区包；通过桌面配套 CLI 更新 desktop 的插件来源与 lockfile，未修改宿主安装代码、未手改 Profile 配置；验证页临时外观已恢复 | npm 包已发布；其他 Profile 已部署；所有客户端缓存均已刷新 |
+| 历史 DSH 安装 | 上述现场验证使用本地未发布的工作区包；通过桌面配套 CLI 更新 desktop 的插件来源与 lockfile，未修改宿主安装代码、未手改 Profile 配置；验证页临时外观已恢复 | npm 包已发布；其他 Profile 已部署；所有客户端缓存均已刷新 |
 
-上述证据来自 2026-10-12 与 2026-11-30 的本地工作区验收，不等于对已发布包在每个宿主环境上的重新验证；这些能力自 `0.3.0` 起随 npm 与 GitHub Release 发布；当前版本和 dist-tag 以 npm registry 为准。
+本表历史证据来自 2026-10-12 与 2026-11-30 的本地工作区验收，不等于对已发布包在每个宿主环境上的重新验证；这些能力自 `0.3.0` 起随 npm 与 GitHub Release 发布；当前版本和 dist-tag 以 npm registry 为准。
 
 桌面应用壳版本不等于 Core 版本。实际 Core 导出契约和 UI 模块应按目标环境核验；其他 Core 版本保持“未知”，不把历史声明升级为全面兼容保证。包声明 Node `>=18`，开发/CI 使用 Node 24，未建立各 Node 版本的完整测试矩阵。
 

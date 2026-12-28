@@ -217,6 +217,28 @@ try {
   // 全程不改宿主 DOM：开启前后 HTML 逐字节一致。
   assert.equal(await page.locator('#host').evaluate(el => el.outerHTML), pristine, '着色不改任何宿主节点或属性')
 
+  // 不以耗时作阈值。侧栏文本和另一行的更新均不得轮询已登记的历史行或重建其区间。
+  assert.deepEqual(await page.evaluate(async () => {
+    const history = document.querySelector('#job [data-disclosure-row]')
+    const stable = [...CSS.highlights.get('dshcp-st-ok')].find(range => history.contains(range.startContainer))
+    const connected = Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get
+    let reads = 0
+    Object.defineProperty(history, 'isConnected', { configurable: true, get() { reads++; return connected.call(this) } })
+    const sidebar = document.createElement('aside')
+    sidebar.innerHTML = '<div><span>sidebar</span></div>'
+    document.body.append(sidebar)
+    await window.settle()
+    for (let i = 0; i < 6; i++) {
+      sidebar.querySelector('span').firstChild.nodeValue = String(i)
+      document.querySelector('#running .summary .text').firstChild.nodeValue = 'task ' + i + ' 已完成'
+      await Promise.resolve()
+    }
+    sidebar.remove()
+    await window.settle()
+    delete history.isConnected
+    return [reads, !!stable && CSS.highlights.get('dshcp-st-ok').has(stable)]
+  }), [0, true])
+
   // 动态：状态变化与整段重写文字后重新计算区间。
   await page.evaluate(() => {
     document.getElementById('running').dataset.state = 'ok'

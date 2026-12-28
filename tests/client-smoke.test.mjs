@@ -74,14 +74,59 @@ if (process.argv[2]) {
   const { Context } = await import(pathToFileURL(process.argv[2]).href)
   disconnected = false
   removed = false
+  styleTag = null
   const runtime = new Context()
   const fiber = runtime.plugin(plugin)
   await fiber
   assert.equal(fiber.state, 2, 'client fiber activated')
   assert.match(styleTag.textContent, /::highlight\(dshcp-kwc\)/)
+  assert.equal(removed, false)
+  assert.equal(disconnected, false)
   await fiber.dispose()
   assert.equal(disconnected, true)
   assert.equal(removed, true)
+  console.log('installed Cordis: fiber activation and disposal OK (stub DOM)')
+
+  // 注册、条目存储和变更通知走安装包 SlotCore，inject、控件与 DOM 仍为适配桩。
+  if (process.argv[3]) {
+    const { SlotCore } = await import(pathToFileURL(process.argv[3]).href)
+    const core = new SlotCore()
+    const chat = 'conversation.chat.node', settings = 'settings.section'
+    const offRoot = core.register({ name: 'root', children: {
+      [chat]: { kind: 'keyed', scope: 'session' }, [settings]: { kind: 'list', scope: 'root' },
+    } }, () => null)
+    const offMutate = core.onMutate(key => runtime.emit('slots/changed', key))
+    const offSlots = runtime.provide('slots', {
+      inject(key, setup) { assert.ok(core.specDynamic(key)); return setup() },
+      register: core.register.bind(core), entries: core.entries.bind(core),
+    })
+    const React = await import('react')
+    globalThis.localStorage = { getItem: key => key === 'dsh-code-pill.settings.v1' ? '{"version":1,"displaySmooth":true}' : null }
+    const withSlots = captured.factory(name => {
+      if (name === 'react') return React
+      assert.equal(name, '@deepseek-ai/dsh-client-ui-primitives/client')
+      return { Button: 'button', Input: 'input', Switch: 'button' }
+    })
+    const uiFiber = runtime.plugin(withSlots)
+    await uiFiber
+    assert.equal(uiFiber.state, 2)
+    assert.equal(core.entriesOfSlot(settings)[0].options.id, 'dsh-code-pill')
+    const original = React.memo(() => null)
+    const removeEntry = core.register({ name: chat, key: 'assistant-step' }, original)
+    const entry = core.entriesOfSlot(chat)[0]
+    assert.equal(entry.component.displayName, 'CodePillSmoothAssistant', 'late slot registration wrapped')
+    removeEntry()
+    assert.equal(entry.component, original, 'retired slot is restored immediately')
+    const removeNext = core.register({ name: chat, key: 'assistant-step' }, original)
+    const next = core.entriesOfSlot(chat)[0]
+    assert.equal(next.component.displayName, 'CodePillSmoothAssistant')
+    await uiFiber.dispose()
+    assert.equal(next.component, original)
+    assert.equal(core.entries(settings).length, 0)
+    removeNext(); offMutate(); offRoot(); await offSlots()
+    delete globalThis.localStorage
+    console.log('installed SlotCore: settings, late assistant-step and restoration OK (inject/UI adapters)')
+  }
 }
 
 // ---- 内联 CSS 关键内容 ----

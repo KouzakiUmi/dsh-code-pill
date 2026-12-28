@@ -280,6 +280,7 @@ try {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await settle()
   assert.equal(await page.evaluate(() => window.inkNames()), 0, '减少动态效果时不注册')
+  assert.equal(await page.evaluate(() => document.querySelector('style[data-plugin-css="dsh-code-pill"]').textContent.includes('::highlight(dshcp-ink-')), false)
   await page.evaluate(() => window.append('p5', ' calm'))
   assert.deepEqual(await page.evaluate(() => window.inkWords()), [])
   await page.emulateMedia({ reducedMotion: 'no-preference' })

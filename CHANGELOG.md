@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.8
+
+- 兼容：新增 Core `0.4.0-rc.1` 兼容声明与本机 ASAR 检查（`scripts/check-installed-core.mjs`）。验证 Cordis 4.3.0 和 SlotCore 的加载、注册、撤销及卸载；真实 Electron 整页仍待验收。
+- 适配：支持 `apply_patch` 多文件摘要中可打开的 `fileTargetLink` 按钮。回复根的 `data-streaming` 不再阻断显示平滑，思考行与 compact 区继续保留原文。
+- 性能：合并行内代码、路径、思考和动作行的变更查询，取消历史行轮询，并将同批 `childList` 的工具行顺序检查按变更锚点合并（600 工具行替换子树场景 `closest` 由 3,487 进一步降至 3,308）；仅改色板或排版时保留现有 Range；关闭语法着色撤销 Highlight 注册；减少动态效果时清理思考彩虹的样式与高亮。
+- 性能：显示平滑按差额维护积压、复用同值提交、空退役池直接跳过前缀继承拼接、按变化释放空块；宿主跟随时跳过逐帧和滚动事件中的布局读取；修复结算尾文、关闭与清空同批到达、宿主撤销条目时的恢复与资源释放。
+- 设置页 UX/UI：
+  - 代码外观：顶部吸附操作栏增加未保存态视觉标记与轻量层次阴影，代码外观 Tab 同步显示未保存草稿圆点；修复预设卡片因描述行数不同导致的垂直错位；修复实时预览中动作行标题跨深浅主题对比度不足；预览区与折叠颜色摘要明确标注当前编辑主题与低对比项数；十六进制颜色支持回车提交并改用等宽字体；「显示与排版」拆分为「行内代码与路径」「流式与动作行增强」两组，修复窄屏开关按钮文字折行；导入／导出新增「复制配置」按钮并在空输入时禁用导入。
+  - 字体 Tab：统一为与代码外观一致的卡片与折叠箭头样式，主开关关闭时柔和提示暂停态；本机字体库与字体栈的清空／清除按钮在无内容时自动禁用；会话正文字号增加一键「还原」；修复窄屏高级槽位标签折行，复制状态随 CSS 变化自动重置。
+- 构建与验证：构建产物统一使用 LF；新增观察器和显示平滑的工作量检查。
+
 ## 0.8.7
 
 - 兼容：按本机 Core `0.2.3-alpha.3`（壳 2.0.25-next，Cordis 4.2.0-alpha.2，宿主客户端 React 19.3.1）完成升级适配。逐项对照宿主升级指南（`0.2.2-rc.3` → `0.2.3-alpha.2` 五段）中与 Web Client 相关的破坏性变更，并按安装树源码复核：React 19 运行时（插件仅用 `createElement`/`useState`/`useSyncExternalStore`，均保留）、ui-primitives/ui-slots/ui-dockkit 改为 `immediately` 动态插件包（宿主保证浏览器模块表两种写法等价）、Factory/hoc/list 三处新增 DOM 包裹层不影响插件依赖的 keyed `conversation.chat.node` 出口与插件自有命名空间选择器、浏览器 `apply` 接收 SyncedConfig、`settings.section` 注册保留、ToolRow 三属性、DisclosureRow 三层、think 行标记、`fileMention`/`fileLink`/`data-ref-chip`/PathLabel、搜索容器与 `line`/`filePath` 局部名、`data-chat-flow(-kind)`、跟随标记与滚动端口、`assistant-step`、`--dsw-alias-*` 令牌、`slots` 的 inject/entries/register 与 `slots/changed`、`StoredEntry` 的 `component`/`options.key` 均保留；宿主已将 `apply_patch` 归入 `data-variant="edit"`，动作行分类与路径变体无需新增映射。清单 `dshReleases` 由 `0.2.2-rc.3` 更新为 `0.2.3-alpha.3`。

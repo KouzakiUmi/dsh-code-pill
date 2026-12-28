@@ -1,6 +1,6 @@
 # 开发与验证
 
-本文描述当前工作区 **0.8.7** 的源码与交付流程；实际发布状态以 registry 和 GitHub Release 为准。包版本字段见 [package.json](../package.json)；产品约定见 [DESIGN.md](../DESIGN.md)，验证边界见 [兼容性说明](compatibility.md)。
+本文描述当前工作区 **0.8.8** 的源码与交付流程；实际发布状态以 registry 和 GitHub Release 为准。包版本字段见 [package.json](../package.json)；产品约定见 [DESIGN.md](../DESIGN.md)，验证边界见 [兼容性说明](compatibility.md)。
 
 ## 环境与完整自检
 
@@ -63,6 +63,37 @@ node scripts/benchmark-think-ink.mjs "<待测 lib/client.js 路径>" dist/ink-be
 观察器归因基准 [benchmark-observer.mjs](../scripts/benchmark-observer.mjs) 按功能开关计量观察器与 RAF 开销：`TOOL_GROUPS` 缩放工具行数量，`CONFIGS` 选择开关组合；`STREAM=replace` 模拟宿主 Markdown 重渲染（每批替换正文子树并周期性新增工具行），配合 `contains()` 计数核验路径管线开销不随会话长度增长。
 
 显示平滑基准 [benchmark-display-smooth.mjs](../scripts/benchmark-display-smooth.mjs) 用真实 React 包装流式灌入长回复（`CHUNKS` 控制块数，默认 160 ≈ 10.6k 字符），对比 `displaySmooth` 关闭／开启时的观察器/RAF 耗时、码点拆分量与 `nodeValue` 写入量。两个基准都只访问路由拦截的隔离页面，不连接生产 DSH；耗时与帧间隔受 CPU 和刷新率影响，不等于生产桌面流畅度验收，行为契约仍由对应浏览器测试拦截。
+
+### 本机 RC1 与增量工作量检查
+
+使用 Node 24，将首条命令的参数指向本机已安装的 DSH NEXT。脚本只读 ASAR，在独立的临时目录运行安装包内的 Cordis、cosmokit 与 SlotCore，结束时清理该目录。只对可信的本机安装运行。测试中的 `slots.inject`、DOM 与控件使用适配桩。
+
+```powershell
+node scripts/check-installed-core.mjs "C:\Program Files\DSH NEXT\resources\app.asar"
+$env:CONFIGS = "all"
+foreach ($stream in "text", "replace") {
+  $env:STREAM = $stream
+  foreach ($groups in "20", "200") {
+    $env:TOOL_GROUPS = $groups
+    node scripts/benchmark-observer.mjs
+  }
+}
+$env:CONFIGS = "off,on"
+$env:CHUNKS = "160"
+node scripts/benchmark-display-smooth.mjs
+```
+
+两个基准都接受待比较的 `client.js` 作为第一参数。不传时会额外校验当前包的工作量。观察器基准监测未参与更新的历史行 `isConnected` 读取次数。平滑基准复刻 RC1 的外层跟随标记和运行中回复根，记录 React 提交之外的端口读取与写入、完整可见前缀的 `nodeValue` 提交量、页面主线程和排版时间。整页耗时包含夹具开销。
+
+2026-12-28 本机 Chrome 159 隔离测量，基线为任务开始时工作区源码重建包。每档 60 批输入，`CONFIGS=all`。
+
+| 场景 | 工具行 | querySelectorAll 基线 → 优化后 | closest 基线 → 优化后 | 优化后历史行读取 |
+| --- | ---: | ---: | ---: | ---: |
+| 原位文本 | 60 / 600 | 18 → 12 | 8,630 → 2,864 | 0 |
+| 替换子树 | 60 | 541 → 143 | 9,093 → 3,308 | 0 |
+| 替换子树 | 600 | 542 → 143 | 9,098 → 3,308 | 0 |
+
+原工作区已消除了历史行轮询。作为独立对照，提交 `37f381a` 的同场景历史行读取为 1,080 / 15,480。160 批长回复基线与优化后均拆分并排空 10,660 个 UTF-16 单元，宿主跟随期间的端口布局读取从 1,700 次降为 0，滚动写入均为 0。页面主线程总耗时分别为 2,963 / 3,007 ms，未观察到稳定的整页提速。浏览器仍要处理完整可见前缀与文本排版。
 
 可选的真实 Cordis 生命周期检查：
 

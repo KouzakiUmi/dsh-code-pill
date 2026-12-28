@@ -55,26 +55,24 @@ window.__ModuleLoader__.load({
 			return tag;
 		}
 
-		function emptyRanges() {
-			return { kwc: [], kwd: [], str: [], com: [], num: [], fn: [], typ: [], cst: [], prm: [] };
+		function setDecoration(el, name, value) {
+			if (value === null) {
+				if (el.hasAttribute(name)) el.removeAttribute(name);
+			} else if (el.getAttribute(name) !== value) el.setAttribute(name, value);
 		}
 
 		function startRendering(store) {
 			if (typeof document === "undefined" || document.body === null) return function () {};
-			// 尚无经过宿主源码/DOM 核验的聊天 selector；不猜测类名。
-			// body 是稳定的 fallback，未来可用已核实的稳定聊天根收窄。
+			// 设置页与聊天分属不同子树，聊天切换也会替换 flow 根。
 			var root = document.body;
-			var highlightOk = typeof Highlight !== "undefined"
-				&& typeof CSS !== "undefined" && CSS.highlights != null;
+			var registry = typeof Highlight === 'function' && typeof CSS !== 'undefined' ? CSS.highlights : null;
 			var style = injectStyles();
 			var pending = new Set();
-			var codeRanges = new Map();
-			var decorated = new Set();
-			var snapshots = new Map();
+			var decorated = new Map();
 			var codeClasses = new WeakMap();
 			// 工具行路径：待扫描的行根与已装饰的路径宿主。
 			var paths = createPathRenderer(root, function () { return config; });
-			var ink = createThinkInk(root, function () { return config; });
+			var ink = createThinkInk(root, function () { return config; }, updateFeatures);
 			var rows = createRowTint(root, function () { return config; });
 			var scheduled = false;
 			var rafId = 0;
@@ -83,34 +81,37 @@ window.__ModuleLoader__.load({
 			var off = function () {};
 
 			var highlights = null;
-			if (highlightOk) {
+			function configureSyntax(enabled) {
+				if (!registry || enabled === (highlights !== null)) return;
+				if (!enabled) {
+					for (var key of HIGHLIGHT_KEYS) {
+						if (registry.get('dshcp-' + key) === highlights[key]) registry.delete('dshcp-' + key);
+					}
+					highlights = null;
+					return;
+				}
 				highlights = {};
 				for (var k of HIGHLIGHT_KEYS) {
 					var h = new Highlight();
 					highlights[k] = h;
-					CSS.highlights.set("dshcp-" + k, h);
+					registry.set("dshcp-" + k, h);
 				}
 			}
 
-			function dropRanges(code) {
-				delete code.dataset.dshcpText;
-				snapshots.delete(code);
-				var old = codeRanges.get(code);
-				if (old === undefined) return;
-				if (highlights !== null) {
-					for (var key of HIGHLIGHT_KEYS) {
-						for (var range of old[key]) highlights[key].delete(range);
-					}
-				}
-				codeRanges.delete(code);
+			function dropRanges(record) {
+				if (record.ranges === null) return;
+				for (var entry of record.ranges) highlights[entry[0]].delete(entry[1]);
+				record.ranges = null;
 			}
 
 			function cleanupCode(code) {
 				pending.delete(code);
-				// 只撤销本 renderer 的装饰；预览同名class/data属于React，不能碰。
-				if (!decorated.has(code)) return;
-				dropRanges(code);
+				var record = decorated.get(code);
+				// 设置预览也使用同一 class，但只撤销本 renderer 实际装饰的元素。
+				if (record === undefined) return;
+				dropRanges(record);
 				decorated.delete(code);
+				delete code.dataset.dshcpText;
 				delete code.dataset.dshcpBadge;
 				delete code.dataset.dshcpIcon;
 				delete code.dataset.dshcpSentence;
@@ -118,75 +119,61 @@ window.__ModuleLoader__.load({
 				codeClasses.set(code, code.getAttribute("class"));
 			}
 
-			function eligible(code) {
-				return code.isConnected && root.contains(code)
-					&& code.closest("pre, a, button, [data-dshcp-preview]") === null
-					&& code.querySelector("button, a, svg") === null;
-			}
-
-			function queue(code, structureChanged) {
-				if (code === null || code === undefined || code.nodeType !== 1 || code.tagName !== "CODE") return;
-				// 已渲染 code 即使变为不合格也要入队，process 再核验最终状态。
-				if (!eligible(code) && !decorated.has(code)) return;
-				if (structureChanged) snapshots.delete(code);
-				pending.add(code);
-			}
-
 			function process(code) {
-				if (!eligible(code)) {
+				var node = code.firstChild;
+				var leaf = node !== null && node.nodeType === 3 && node.nextSibling === null;
+				if (!code.isConnected || !root.contains(code) || code.closest("pre, a, button, [data-dshcp-preview]") !== null
+					|| (code.firstElementChild !== null && code.querySelector("button, a, svg") !== null)) {
 					cleanupCode(code);
 					return;
 				}
-				var text = code.textContent ?? "";
-				var node = code.firstChild;
-				var old = snapshots.get(code);
-				// 同文本替换 Text 节点会令旧 Range 留在脱离的节点，不能仅比文本。
-				if (old !== undefined && old.text === text && old.node === node
-					&& old.childCount === code.childNodes.length) return;
-				dropRanges(code);
-				code.dataset.dshcpText = text;
-				snapshots.set(code, { text: text, node: node, childCount: code.childNodes.length });
-				code.classList.add("dshcp-pill");
-				codeClasses.set(code, code.getAttribute("class"));
-				decorated.add(code);
-				var inline = detectInlineContext(text);
-				var marker = config.marker;
-				// 句子级降级：整句被并进单个 code span 时不再按代码渲染文字。
-				// 只加 data 标记（样式见 styles.css），token 化与徽章跳过，
-				// pill 底色保留，不修改宿主子节点。
-				var sentence = config.sentenceFallback === true && detectSentenceFallback(text) === true;
-				if (sentence) {
-					code.dataset.dshcpSentence = "";
-					// 文本从文件名变成融合句时撤销上一轮的徽章装饰。
-					delete code.dataset.dshcpBadge;
-					delete code.dataset.dshcpIcon;
-					return;
+				var text = leaf ? node.data : code.textContent;
+				var record = decorated.get(code);
+				var changed = record === undefined || record.text !== text;
+				if (record === undefined) {
+					record = { text: null, node: null, inline: null, sentence: false, checkSentence: null, syntax: false, ranges: null };
+					decorated.set(code, record);
 				}
-				delete code.dataset.dshcpSentence;
-				if ((marker === "label" || marker === "both") && inline.badge !== null) {
-					code.dataset.dshcpBadge = inline.badge;
-				} else delete code.dataset.dshcpBadge;
-				if ((marker === "icon" || marker === "both") && inline.badge !== null) {
-					code.dataset.dshcpIcon = badgeIconKind(inline.badge);
-				} else delete code.dataset.dshcpIcon;
-				var ranges = emptyRanges();
-				// 先登记，保证失败后的 partial Range 仍可完整摘除。
-				codeRanges.set(code, ranges);
-				if (config.syntax && highlights !== null && inline.mode !== "plain" && text.length > 0
-					&& node !== null && node.nodeType === 3 && code.childNodes.length === 1) {
-					try {
-						for (var t of tokenizeRanges(text, inline.mode === "shell")) {
-							var range = document.createRange();
-							range.setStart(node, t.start);
-							range.setEnd(node, t.end);
-							ranges[t.cls].push(range);
-							highlights[t.cls].add(range);
-						}
-					} catch (err) {
-						if (typeof console !== "undefined" && console.warn) {
-							console.warn("dsh-code-pill: tokenize failed", err);
-						}
+				if (!code.classList.contains('dshcp-pill')) {
+					code.classList.add('dshcp-pill');
+					codeClasses.set(code, code.getAttribute('class'));
+				}
+				var checkSentence = config.sentenceFallback === true;
+				if (changed || record.checkSentence !== checkSentence) {
+					record.sentence = checkSentence && detectSentenceFallback(text);
+					record.checkSentence = checkSentence;
+				}
+				if (changed) {
+					record.text = text;
+					record.inline = null;
+					setDecoration(code, 'data-dshcp-text', text);
+				}
+				var syntax = config.syntax && highlights !== null && leaf && !record.sentence;
+				var marker = config.marker;
+				if (!record.sentence && (syntax || marker !== 'off') && record.inline === null) record.inline = detectInlineContext(text);
+				var badge = !record.sentence && record.inline !== null ? record.inline.badge : null;
+				setDecoration(code, 'data-dshcp-sentence', record.sentence ? '' : null);
+				setDecoration(code, 'data-dshcp-badge', marker === 'label' || marker === 'both' ? badge : null);
+				setDecoration(code, 'data-dshcp-icon', badge !== null && (marker === 'icon' || marker === 'both') ? badgeIconKind(badge) : null);
+				// 同值的新 Text 要重新锚定。仅变更标记或色板时保留现有区间。
+				var textNode = leaf ? node : null;
+				if (!changed && record.syntax === syntax && record.node === textNode
+					&& (record.ranges === null || (!record.ranges[0][1].collapsed && record.ranges[0][1].startContainer === node))) return;
+				dropRanges(record);
+				record.syntax = syntax;
+				record.node = textNode;
+				if (!syntax || record.inline.mode === 'plain' || text.length === 0) return;
+				try {
+					for (var t of tokenizeRanges(text, record.inline.mode === 'shell')) {
+						var range = document.createRange();
+						range.setStart(node, t.start);
+						range.setEnd(node, t.end);
+						if (record.ranges === null) record.ranges = [];
+						record.ranges.push([t.cls, range]);
+						highlights[t.cls].add(range);
 					}
+				} catch (err) {
+					if (typeof console !== 'undefined' && console.warn) console.warn('dsh-code-pill: tokenize failed', err);
 				}
 			}
 
@@ -196,120 +183,151 @@ window.__ModuleLoader__.load({
 				rafId = requestAnimationFrame(function () {
 					scheduled = false;
 					rafId = 0;
-					var batch = Array.from(pending);
+					pending.forEach(process);
 					pending.clear();
-					for (var code of batch) process(code);
 					paths.flush();
 				});
 			}
 
-			function visitCodes(node, callback) {
-				if (node.nodeType !== 1) return;
-				if (node.tagName === "CODE") callback(node);
-				for (var code of node.querySelectorAll("code")) callback(code);
+			function queueCodes(node) {
+				if (node.tagName === 'CODE') pending.add(node);
+				if (node.firstElementChild) for (var code of node.querySelectorAll('code')) pending.add(code);
+			}
+			// 四条管线共用一次候选查询。未命中时（例如侧栏文本）到此为止。
+			var contentSelector, treeSelector;
+			function queueCandidate(el) {
+				if (el.tagName === 'CODE') pending.add(el);
+				if (config.toolPath) paths.queueSelf(el);
+				if (config.rowTint) rows.queueRow(el);
+			}
+			function queueContent(nodes, el) {
+				for (var hit = el.closest(contentSelector); hit; hit = hit.parentElement && hit.parentElement.closest(contentSelector)) {
+					queueCandidate(hit);
+					if (nodes && hit.hasAttribute('data-dshcp-ink')) {
+						for (var node of nodes) ink.queueText(node);
+						nodes = null;
+					}
+				}
+			}
+			function queueTreeCandidate(el) {
+				queueCandidate(el);
+				if (config.thinkRainbow) ink.queueScope(el);
 			}
 
-		// 思考文字彩虹刷入关心的语义属性：运行态、行类型与展开正文/预览摘要标记。
-		// 折叠行着色关心的属性：行状态与类别。
-		var ROW_ATTRS = ["data-state", "data-variant", "data-tool"];
-		var INK_ATTRS = ["data-state", "data-variant", "data-streaming", "data-markdown-variant"];
-		// 路径渲染中影响整个子树候选的属性：容器语义/排除区变化需整棵重扫，其余只复核元素自身。
-		var PATH_TREE_ATTRS = new Set(["contenteditable", "data-dshcp-preview", "data-message-attachments", "data-disclosure-row",
-			"data-tool", "data-variant", "data-state", "data-chat-flow", "data-chat-flow-kind",
-			"data-read", "data-diff", "data-terminal", "data-search", "data-code-block-banner"]);
-		var hostClasses = function (value) {
-			return (value || "").split(/\s+/).filter(function (c) { return c && c !== "dshcp-pill" && c !== "dshcp-tool-path"; }).sort().join(" ");
-		};
-		var observer = new MutationObserver(function (mutations) {
-			var textBatch = new Set();
-			for (var m of mutations) {
-				if (m.type === "attributes") {
-					var name = m.attributeName;
-					if (name === "class") {
-						var current = m.target.getAttribute("class");
-						// 同值重设（React 常见）不改变任何候选，先走全等快路径再归一化比较。
-						if (m.oldValue === current) continue;
-						var normalized = hostClasses(m.oldValue) === hostClasses(current);
-						// 行内管线只写插件 class，结构/文本变化另有队列。
-						if (normalized && paths.isOwnClass(m.target)) continue;
-						if (normalized && m.target.tagName === "CODE" && codeClasses.has(m.target)
-							&& codeClasses.get(m.target) === current) continue;
-					}
-					if (INK_ATTRS.indexOf(name) !== -1) ink.queueTree(m.target);
-					if (ROW_ATTRS.indexOf(name) !== -1) rows.queueTree(m.target);
-					if (PATH_TREE_ATTRS.has(name)) paths.queueTree(m.target);
-					else paths.queueSelf(m.target);
-					if (name === "data-dshcp-preview") visitCodes(m.target, function (code) { queue(code, true); });
-					if (name === "class" && m.target.tagName === "CODE") queue(m.target, true);
-					continue;
-				}
-				if (m.type === "characterData") {
-					textBatch.add(m.target);
-				} else if (m.type === "childList") {
-					for (var inkAdded of m.addedNodes) {
-						if (inkAdded.nodeType === 1) {
-							ink.queueTree(inkAdded);
-							rows.queueTree(inkAdded);
-						} else if (inkAdded.nodeType === 3) {
-							ink.queueText(inkAdded);
-							rows.queueText(inkAdded);
+			var ROW_ATTRS = new Set(['data-state', 'data-variant', 'data-tool', 'data-disclosure-row', 'data-disclosure-header']);
+			var INK_ATTRS = ['data-state', 'data-variant', 'data-streaming', 'data-markdown-variant'];
+			var PATH_TREE_ATTRS = new Set(['contenteditable', 'data-dshcp-preview', 'data-message-attachments', 'data-disclosure-row',
+				'data-tool', 'data-variant', 'data-state', 'data-chat-flow', 'data-chat-flow-kind',
+				'data-read', 'data-diff', 'data-terminal', 'data-search', 'data-code-block-banner']);
+			function hostClass(value) { return (value || '').split(/\s+/).filter(function (c) { return c && c !== 'dshcp-pill' && c !== 'dshcp-tool-path'; }).join(' '); }
+			var observer = new MutationObserver(function (mutations) {
+				var text = new Set(), content = new Map(), trees = new Set();
+				for (var m of mutations) {
+					var el = m.target;
+					if (m.type === 'attributes') {
+						var name = m.attributeName;
+						if (name === 'class') {
+							var current = el.getAttribute('class');
+							if (m.oldValue === current || ((codeClasses.get(el) === current || paths.isOwnClass(el, current))
+								&& hostClass(m.oldValue) === hostClass(current))) continue;
+							if (el.tagName === 'CODE' && decorated.has(el) && !el.classList.contains('dshcp-pill')) pending.add(el);
+							paths.queueSelf(el);
+							continue;
 						}
+						if (el.getAttribute(name) === m.oldValue) continue;
+						// streaming 也标在整段答案上，只有元素自身的思考作用域会随此属性变化。
+						if (name === 'data-streaming' || name === 'data-markdown-variant') ink.queueScope(el);
+						else if (name === 'data-dshcp-preview' || (name === 'data-state' && el.dataset.variant === 'think')
+							|| (name === 'data-variant' && (m.oldValue === 'think' || el.dataset.variant === 'think'))) ink.queueTree(el);
+						if (ROW_ATTRS.has(name)) rows.queueTree(el);
+						if (PATH_TREE_ATTRS.has(name) && (name !== 'data-state' || el.hasAttribute('data-tool'))) paths.queueTree(el, name === 'data-disclosure-row');
+						else if (name === 'title' || name === 'data-path-label' || name === 'data-ref-chip') paths.queueSelf(el);
+						if (name === 'data-dshcp-preview') queueCodes(el);
+					} else if (m.type === 'characterData') {
+						text.add(el);
+					} else {
+						content.set(el, null);
+						if (m.removedNodes.length) ink.removed();
+						var rowNodes = null;
+						for (var removed of m.removedNodes) {
+							if (removed.nodeType !== 1) continue;
+							trees.add(removed);
+							if (config.toolPath) { if (rowNodes === null) rowNodes = []; rowNodes.push(removed); }
+						}
+						for (var added of m.addedNodes) {
+							if (added.nodeType === 3) text.add(added);
+							if (added.nodeType !== 1) continue;
+							trees.add(added);
+							if (config.toolPath) { if (rowNodes === null) rowNodes = []; rowNodes.push(added); }
+						}
+						if (rowNodes !== null) paths.queueRowOrder(el, rowNodes);
 					}
-					// 摘要文本随子树增删变化，自身与祖先链都只复核该元素。
-					paths.queueSelf(m.target);
-					var changedCode = m.target.closest !== undefined ? m.target.closest("code") : null;
-					if (changedCode !== null) queue(changedCode, true);
-					for (var node of m.removedNodes) {
-						visitCodes(node, cleanupCode);
-						paths.queueTree(node, m.target);
-					}
-					for (var added of m.addedNodes) {
-						visitCodes(added, function (code) { queue(code, true); });
-						paths.queueTree(added, m.target);
-					}
+				}
+				for (var tree of trees) {
+					var parent = trees.size > 1 ? tree.parentElement : null;
+					while (parent !== null && parent !== root && !trees.has(parent)) parent = parent.parentElement;
+					if (parent !== null && trees.has(parent)) continue;
+					queueTreeCandidate(tree);
+					if (tree.firstElementChild) for (var hit of tree.querySelectorAll(treeSelector)) queueTreeCandidate(hit);
+					if (config.thinkRainbow) ink.queueInside(tree);
+				}
+				for (var node of text) {
+					var owner = node.parentElement;
+					if (!owner) continue;
+					if (!ink.active()) content.set(owner, null);
+					else if (content.get(owner)) content.get(owner).push(node);
+					else content.set(owner, [node]);
+				}
+				content.forEach(queueContent);
+				// 新词在绘制前就能着色；行内与路径合并进下一帧。
+				ink.flush();
+				rows.flush();
+				schedule();
+			});
+
+			function updateFeatures(previous) {
+				if (disposed) return;
+				var css = CSS_TEXT + '\n' + CP_SETTINGS.css(config)
+					+ (ink.active() ? '\n' + ink.css() : '')
+					+ (config.rowTint === true ? '\n' + rows.css() : '');
+				if (style.textContent !== css) style.textContent = css;
+				if (!previous || previous.toolPath !== config.toolPath || previous.rowTint !== config.rowTint || previous.thinkRainbow !== config.thinkRainbow) {
+					var attrs = new Set(['class', 'data-dshcp-preview']);
+					var selectors = ['code'];
+					if (config.toolPath) selectors.push(paths.selector);
+					if (config.rowTint) selectors.push(rows.selector);
+					contentSelector = selectors.join(', ') + (ink.active() ? ', [data-dshcp-ink]' : '');
+					treeSelector = selectors.join(', ') + (ink.active() ? ', ' + ink.selector : '');
+					if (config.toolPath) for (var a of [...PATH_TREE_ATTRS, 'data-ref-chip', 'data-path-label', 'title']) attrs.add(a);
+					if (config.rowTint) for (var b of ROW_ATTRS) attrs.add(b);
+					if (ink.active()) for (var c of INK_ATTRS) attrs.add(c);
+					observer.observe(root, { childList: true, characterData: true, subtree: true, attributes: true,
+						attributeOldValue: true, attributeFilter: Array.from(attrs) });
 				}
 			}
-			// 同批去重：同一 Text 的多条 characterData 记录（宿主与平滑写入交错）
-			// 只做一次祖先链复核；入队幂等，flush 仍以批末 DOM 为准。
-			textBatch.forEach(function (node) {
-				ink.queueText(node);
-				rows.queueText(node);
-				paths.queueText(node);
-				var parent = node.parentElement;
-				var owner = parent !== null ? parent.closest("code") : null;
-				if (owner !== null) queue(owner);
-			});
-			// 彩虹刷入要在同一微任务里登记新文字：晚到下一帧会漏掉一帧原色。
-			ink.flush();
-			rows.flush();
-			schedule();
-		});
 
 			function configure() {
 				if (disposed) return;
-				// 无设置 store（宿主未提供设置层）时传 undefined：normalize 回落到默认配置，
-				// 不能传 null——那会被当成非法输入抛错并中断订阅回调。
-				var next = store && typeof store.getSnapshot === "function" ? store.getSnapshot() : undefined;
-				config = typeof CP_SETTINGS !== "undefined" ? CP_SETTINGS.normalize(next)
-					: { syntax: true, marker: "label" };
-				style.textContent = CSS_TEXT + "\n" + (typeof CP_SETTINGS !== "undefined" ? CP_SETTINGS.css(config) : "")
-					+ (config.thinkRainbow === true ? "\n" + ink.css() : "")
-					+ (config.rowTint === true ? "\n" + rows.css() : "");
-				// 配置变化强制重跑：syntax=false 立即摘除 Range，pill 始终保留。
-				for (var code of Array.from(decorated)) {
-					dropRanges(code);
-					if (!eligible(code)) cleanupCode(code);
+				var previous = config;
+				config = store.getSnapshot(); // store 已完成校验与默认值补齐
+				if (!previous) {
+					for (var initial of root.querySelectorAll('code')) pending.add(initial);
+				} else if (previous.syntax !== config.syntax || previous.marker !== config.marker
+					|| previous.sentenceFallback !== config.sentenceFallback) {
+					decorated.forEach(function (record, code) {
+						if (!config.syntax) { dropRanges(record); record.syntax = false; }
+						pending.add(code);
+					});
 				}
-				for (var initial of root.querySelectorAll("code")) queue(initial, true);
-				paths.configure();
-				ink.configure();
-				rows.configure();
+				configureSyntax(config.syntax);
+				paths.configure(previous);
+				if (!previous || previous.thinkRainbow !== config.thinkRainbow) ink.configure();
+				if (!previous || previous.rowTint !== config.rowTint) rows.configure();
+				updateFeatures(previous);
 				schedule();
 			}
 
 			configure();
-			observer.observe(root, { childList: true, characterData: true, subtree: true, attributes: true, attributeOldValue: true,
-				attributeFilter: ["class", "contenteditable", "data-dshcp-preview", "data-message-attachments", "data-disclosure-row", "data-code-block-banner", "data-ref-chip", "data-tool", "data-variant", "data-state", "data-chat-flow", "data-chat-flow-kind", "data-search", "data-read", "data-diff", "data-terminal", "data-path-label", "data-streaming", "data-markdown-variant", "title"] });
 			if (store && typeof store.subscribe === "function") off = store.subscribe(configure);
 
 			return function () {
@@ -322,12 +340,9 @@ window.__ModuleLoader__.load({
 				paths.dispose();
 				ink.dispose();
 				rows.dispose();
-				for (var code of Array.from(decorated)) cleanupCode(code);
-				snapshots.clear();
+				decorated.forEach(function (_, code) { cleanupCode(code); });
 				style.remove();
-				if (typeof CSS !== "undefined" && CSS.highlights != null) {
-					for (var key of HIGHLIGHT_KEYS) CSS.highlights.delete("dshcp-" + key);
-				}
+				configureSyntax(false);
 			};
 		}
 

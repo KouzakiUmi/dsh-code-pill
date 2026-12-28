@@ -370,6 +370,28 @@ try {
   await settle()
   assert.equal(await page.evaluate(() => window.directButton.classList.contains('dshcp-tool-path')), false, '元素本体移除后装饰撤销')
 
+  // RC1 ToolRow 的多文件 apply_patch 只有成功且可打开的目标使用 FileTargetLink。
+  await page.evaluate(() => {
+    const row = document.createElement('div')
+    row.id = 'multi'; row.dataset.tool = 'apply_patch'; row.dataset.variant = 'edit'; row.dataset.state = 'ok'
+    row.innerHTML = '<div><div data-disclosure-header><div data-disclosure-row><span class="x_fileLinks">'
+      + 'old.ts → <button class="x_fileTargetLink">new.ts</button> · <button class="fileTargetLink">docs/guide.md</button>'
+      + ' · <span class="x_fileTargetLink">not-openable.ts</span></span></div></div></div>'
+    window.targets = [...row.querySelectorAll('button')]
+    window.targets[0].onclick = event => { event.stopPropagation(); window.clickedTarget = event.currentTarget }
+    document.getElementById('host').append(row)
+  })
+  await settle()
+  assert.deepEqual(await page.locator('#multi .dshcp-tool-path').evaluateAll(els => els.map(el => el.dataset.dshcpPath)), ['new.ts', 'docs/guide.md'])
+  await page.locator('#multi button').first().click()
+  assert.ok(await page.evaluate(() => window.clickedTarget === window.targets[0]), '保留原按钮与点击处理')
+  await page.evaluate(() => { document.getElementById('multi').dataset.state = 'error' })
+  await settle()
+  assert.equal(await page.locator('#multi .dshcp-tool-path').count(), 0)
+  await page.evaluate(() => { document.getElementById('multi').dataset.state = 'ok' })
+  await settle()
+  assert.equal(await page.locator('#multi button.dshcp-tool-path').count(), 2)
+
   // 卸载：装饰、属性与样式全部还原。
   await page.evaluate(() => window.dispose())
   await settle()

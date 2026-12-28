@@ -3,7 +3,7 @@
  * 不改 React 子节点、不等待动画再显示文本；只保留最新的少量词。
  * StaticRange 避免 nodeValue 追加重写时 Range 折叠。
  */
-function createThinkInk(root, getConfig) {
+function createThinkInk(root, getConfig, updateFeatures) {
 	var STEPS = 4;          // 满色 + 三个淡出档，不轮换色相
 	var OFFSETS = 5;        // 相邻新词的固定初始颜色
 	var HOLD_MS = 160;
@@ -15,6 +15,8 @@ function createThinkInk(root, getConfig) {
 	var WORD_CONTEXT = 48;  // 识别跨流式批次的半个词
 	var HISTORY = 120;
 	var SCOPE = '[data-variant="think"][data-state="running"] :is([data-markdown-variant="compact"], [data-streaming])';
+	var SCOPES = SCOPE + ', [data-dshcp-ink]';
+	var checkUnits = false;
 	var SKIP = '[data-dshcp-preview], pre, textarea, input';
 	var NAME = 'dshcp-ink-';
 	var highlights = null;
@@ -30,8 +32,9 @@ function createThinkInk(root, getConfig) {
 	var media = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
 
 	function available() {
-		return typeof Highlight !== 'undefined' && typeof StaticRange !== 'undefined'
-			&& typeof CSS !== 'undefined' && CSS.highlights != null;
+		return typeof Highlight === 'function' && typeof StaticRange === 'function'
+			&& typeof CSS !== 'undefined' && CSS.highlights != null
+			&& typeof CSS.supports === 'function' && CSS.supports('color', 'color-mix(in oklab, red, blue)');
 	}
 	function enabled() {
 		return getConfig().thinkRainbow === true && available() && !(media !== null && media.matches);
@@ -179,29 +182,36 @@ function createThinkInk(root, getConfig) {
 		el.removeAttribute('data-dshcp-ink');
 		units = units.filter(function (unit) { if (unit.scope !== el) return true; release(unit); return false; });
 	}
-	function queueTree(node) {
-		if (highlights === null || node === null || node === undefined || node.nodeType !== 1) return;
-		if (node.matches(SCOPE)) pendingScopes.add(node);
-		var nested = node.querySelectorAll(SCOPE);
-		for (var i = 0; i < nested.length; i++) pendingScopes.add(nested[i]);
-		scopes.forEach(function (scope) { if (node.contains(scope)) pendingScopes.add(scope); });
-		var host = node.closest(SCOPE);
-		if (host !== null && scopes.has(host)) {
-			var nodes = textNodes(node);
-			for (var j = 0; j < nodes.length; j++) pendingNodes.add(nodes[j]);
+	function queueScope(node) {
+		if (highlights && (scopes.has(node) || node.matches(SCOPE))) pendingScopes.add(node);
+	}
+	function queueInside(node) {
+		if (scopes.size && node.isConnected && node.closest('[data-dshcp-ink]') !== null) {
+			for (var text of textNodes(node)) pendingNodes.add(text);
 		}
 	}
-	function queueText(node) {
-		if (highlights === null || !node || node.nodeType !== 3 || node.parentElement === null) return;
-		// 尚无活跃思考区时不做祖先链检查：每条正文变更都要付一次复杂选择器的 closest。
-		if (scopes.size === 0 && pendingScopes.size === 0) return;
-		// 工作区列表等无关文本不进入动画队列。
-		if (node.parentElement.closest(SCOPE) !== null) pendingNodes.add(node);
+	function queueTree(node) {
+		if (!highlights) return;
+		queueScope(node);
+		if (node.firstElementChild) for (var scope of node.querySelectorAll(SCOPES)) pendingScopes.add(scope);
+		queueInside(node);
 	}
+	function queueText(node) {
+		// 新作用域由 addScope 一次性读取，只有已标记的区域需要逐个收集增量。
+		if (scopes.size) pendingNodes.add(node);
+	}
+	function removed() { if (units.length) checkUnits = true; }
 	function flush() {
-		if (highlights === null) return;
+		if (highlights === null || (!checkUnits && !pendingScopes.size && !pendingNodes.size)) return;
 		var now = performance.now();
-		scopes.forEach(function (el) { if (!el.isConnected || !root.contains(el) || !el.matches(SCOPE) || el.closest(SKIP) !== null) dropScope(el); });
+		if (checkUnits) {
+			checkUnits = false;
+			units = units.filter(function (unit) {
+				if (unit.node.isConnected && unit.scope.contains(unit.node)) return true;
+				release(unit);
+				return false;
+			});
+		}
 		pendingScopes.forEach(function (el) {
 			if (el.isConnected && root.contains(el) && el.matches(SCOPE) && el.closest(SKIP) === null) addScope(el);
 			else dropScope(el);
@@ -209,9 +219,9 @@ function createThinkInk(root, getConfig) {
 		pendingScopes.clear();
 		var budget = MAX_UNITS;
 		// 优先最新节点；所有节点仍登记历史，未获预算的旧文字不在下一批补播。
-		var nodes = Array.from(pendingNodes).reverse();
+		var nodes = Array.from(pendingNodes);
 		pendingNodes.clear();
-		for (var i = 0; i < nodes.length; i++) {
+		for (var i = nodes.length - 1; i >= 0; i--) {
 			var node = nodes[i];
 			var parent = node.parentElement;
 			var scope = node.isConnected && parent !== null ? parent.closest(SCOPE) : null;
@@ -224,6 +234,7 @@ function createThinkInk(root, getConfig) {
 			if (old !== undefined && !appended) dropUnits(node);
 			budget -= ink(node, scope, appended ? old.length : 0, value.length, now, budget);
 		}
+		if (units.length === 0 && timerId) { clearTimeout(timerId); timerId = 0; }
 		scheduleTick();
 	}
 	function stop() {
@@ -232,13 +243,19 @@ function createThinkInk(root, getConfig) {
 		for (var i = 0; i < units.length; i++) release(units[i]);
 		units = [];
 		scopes.forEach(function (el) { el.removeAttribute('data-dshcp-ink'); });
-		scopes.clear(); pendingScopes.clear(); pendingNodes.clear();
+		scopes.clear(); pendingScopes.clear(); pendingNodes.clear(); checkUnits = false;
 		if (highlights !== null && typeof CSS !== 'undefined' && CSS.highlights != null) {
-			for (var b = 0; b < highlights.length; b++) CSS.highlights.delete(NAME + b);
+			for (var b = 0; b < highlights.length; b++) {
+				if (CSS.highlights.get(NAME + b) === highlights[b]) CSS.highlights.delete(NAME + b);
+			}
 		}
 		highlights = null;
 	}
 	function configure() {
+		if (media && typeof media.addEventListener === 'function') {
+			if (getConfig().thinkRainbow && available()) media.addEventListener('change', onMediaChange);
+			else media.removeEventListener('change', onMediaChange);
+		}
 		if (!enabled()) { stop(); return; }
 		if (highlights === null) {
 			if (segmenter === null && typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
@@ -250,8 +267,8 @@ function createThinkInk(root, getConfig) {
 		}
 		silent = true; queueTree(root); flush(); silent = false;
 	}
-	function onMediaChange() { configure(); }
-	if (media !== null && typeof media.addEventListener === 'function') media.addEventListener('change', onMediaChange);
-	return { css: css, queueTree: queueTree, queueText: queueText, flush: flush, configure: configure,
+	function onMediaChange() { configure(); updateFeatures(); }
+	return { css: css, active: function () { return highlights !== null; }, selector: SCOPES, queueScope: queueScope, queueInside: queueInside,
+		queueTree: queueTree, queueText: queueText, removed: removed, flush: flush, configure: configure,
 		dispose: function () { if (media !== null && typeof media.removeEventListener === 'function') media.removeEventListener('change', onMediaChange); stop(); } };
 }

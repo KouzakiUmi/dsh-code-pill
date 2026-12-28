@@ -26,6 +26,7 @@ function createRowTint(root, getConfig) {
 		warn: /(?:已停止|已中断|已取消|(?<![\p{L}\p{N}])(?:stopped|interrupted|cancelled|canceled))$/iu,
 	};
 	var registered = false;
+	var buckets = {};
 	var tracked = new Map();   // 行 → [{ sr, kind }]
 	var pending = new Set();
 
@@ -74,7 +75,7 @@ function createRowTint(root, getConfig) {
 		return out.join('\n');
 	}
 
-	function highlightOf(kind) { return CSS.highlights.get(NAMES[kind]); }
+	function highlightOf(kind) { return buckets[kind]; }
 
 	function clearRow(row) {
 		var records = tracked.get(row);
@@ -88,7 +89,7 @@ function createRowTint(root, getConfig) {
 		var header = row.parentElement;
 		var inner = header === null ? null : header.parentElement;
 		var owner = inner === null ? null : inner.parentElement;
-		return owner !== null && owner.matches(OWNER) ? owner : null;
+		return owner !== null && header.hasAttribute('data-disclosure-header') && inner.tagName === 'DIV' && owner.matches(OWNER) ? owner : null;
 	}
 
 	/** 只在「其它类」与交付文件行里识别状态词：这些摘要由宿主生成。 */
@@ -116,11 +117,11 @@ function createRowTint(root, getConfig) {
 
 	function scanRow(row) {
 		clearRow(row);
-		if (!row.isConnected || !root.contains(row)) return;
+		if (!row.isConnected || !root.contains(row) || !row.hasAttribute('data-disclosure-row')) return;
 		var owner = ownerOf(row);
 		if (owner === null || !eligibleOwner(owner)) return;
 		var kind = STATE_KIND[owner.dataset.state];
-		if (kind === undefined) return;
+		if (typeof kind !== 'string') return;
 		var title = titleOf(row);
 		var records = [];
 		var walker = document.createTreeWalker(row, 4);
@@ -135,26 +136,16 @@ function createRowTint(root, getConfig) {
 		if (records.length > 0) tracked.set(row, records);
 	}
 
-	function queueRow(row) { if (registered && row !== null) pending.add(row); }
+	function queueRow(el) {
+		if (registered && (tracked.has(el) || el.hasAttribute('data-disclosure-row'))) pending.add(el);
+	}
+	// 删除和移动同样按变更子树入队，最终以当前归属为准。无需轮询历史行。
 	function queueTree(node) {
-		if (!registered || node === null || node === undefined || node.nodeType !== 1) return;
-		if (node.matches(OWNER)) {
-			var own = node.querySelector(':scope > div > [data-disclosure-header] > ' + ROW_SELECTOR);
-			if (own !== null) pending.add(own);
-		}
-		var closest = node.closest(ROW_SELECTOR);
-		if (closest !== null) pending.add(closest);
-		var nested = node.querySelectorAll(ROW_SELECTOR);
-		for (var i = 0; i < nested.length; i++) pending.add(nested[i]);
-	}
-	function queueText(node) {
-		if (!registered || node === null || node === undefined || node.parentElement === null) return;
-		queueRow(node.parentElement.closest(ROW_SELECTOR));
-	}
-
-	function flush() {
 		if (!registered) return;
-		tracked.forEach(function (_, row) { if (!row.isConnected) clearRow(row); });
+		queueRow(node);
+		if (node.firstElementChild) for (var row of node.querySelectorAll(ROW_SELECTOR)) pending.add(row);
+	}
+	function flush() {
 		pending.forEach(scanRow);
 		pending.clear();
 	}
@@ -163,9 +154,12 @@ function createRowTint(root, getConfig) {
 		tracked.forEach(function (_, row) { clearRow(row); });
 		pending.clear();
 		if (registered && typeof CSS !== 'undefined' && CSS.highlights != null) {
-			Object.keys(NAMES).forEach(function (kind) { CSS.highlights.delete(NAMES[kind]); });
+			Object.keys(NAMES).forEach(function (kind) {
+				if (CSS.highlights.get(NAMES[kind]) === buckets[kind]) CSS.highlights.delete(NAMES[kind]);
+			});
 		}
 		registered = false;
+		buckets = {};
 	}
 
 	function configure() {
@@ -174,7 +168,7 @@ function createRowTint(root, getConfig) {
 			return;
 		}
 		if (!registered) {
-			Object.keys(NAMES).forEach(function (kind) { CSS.highlights.set(NAMES[kind], new Highlight()); });
+			Object.keys(NAMES).forEach(function (kind) { buckets[kind] = new Highlight(); CSS.highlights.set(NAMES[kind], buckets[kind]); });
 			registered = true;
 		}
 		queueTree(root);
@@ -184,7 +178,8 @@ function createRowTint(root, getConfig) {
 	return {
 		css: css,
 		queueTree: queueTree,
-		queueText: queueText,
+		selector: ROW_SELECTOR,
+		queueRow: queueRow,
 		flush: flush,
 		configure: configure,
 		dispose: stop,

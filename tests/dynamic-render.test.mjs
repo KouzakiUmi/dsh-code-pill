@@ -91,6 +91,16 @@ try {
   await settle()
   assert.equal(await page.evaluate(() => window.rafCalls), 0, 'no pending code means no RAF')
   assert.equal(await page.evaluate(() => window.rangeFor('snippet') === window.stableRange), true)
+  await page.evaluate(() => {
+    window.rafCalls = 0
+    window.setConfig({ fontScale: 1.02 })
+    const noise = document.createElement('aside')
+    noise.innerHTML = '<div><span>nested sidebar</span></div>'
+    document.body.append(noise)
+  })
+  await settle()
+  assert.equal(await page.evaluate(() => window.rafCalls), 0, '纯排版与无关多层结构不调度空 RAF')
+  assert.equal(await page.evaluate(() => window.rangeFor('snippet') === window.stableRange), true, '样式更新复用 Range')
 
   // a/button/pre 之间移动与移回：清除所有装饰、快照与全局 Range。
   for (const tag of ['a', 'button', 'pre']) {

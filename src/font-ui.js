@@ -75,6 +75,7 @@ var sessionFonts = [];
 					h("button", {
 						type: "button",
 						className: "dfl-btn",
+						disabled: !props.value,
 						onClick: function () { props.onChange(""); },
 					}, "清空")),
 
@@ -133,7 +134,7 @@ var sessionFonts = [];
 
 		function SlotGroup(props) {
 			return h(Fold, { className: "dfl-group" },
-				h("summary", null, props.title, h("span", { className: "dfl-count" }, " · " + props.slots.length + " 项")),
+				h("summary", null, props.title, h("span", { className: "dfl-count" }, props.slots.length + " 项")),
 				h("div", { className: "dfl-rows" },
 					props.slots.map(function (slot) {
 						return h(VarRow, {
@@ -199,6 +200,7 @@ var sessionFonts = [];
             };
 
 			var css = React.useMemo(function () { return buildCss(state); }, [state]);
+			React.useEffect(function () { setCopied(false); }, [css]);
 
 
 
@@ -281,32 +283,42 @@ var sessionFonts = [];
 					? "已生效：" + activeParts.join("；")
 					: "已开启但没有任何设置：当前仍是 DSH 默认与官方「外观」设置");
 
-			return h("div", { className: "dfl-root" },
-				h("div", { className: "dfl-head" },
-					h("h3", { className: "dfl-title" }, "字体与字号"),
-					h("p", { className: "dfl-desc" }, summary)),
+			var hasOverrides = state.master !== true
+				|| normalizeStack(state.globalFamily) !== ""
+				|| normalizeStack(state.globalMono) !== ""
+				|| Number(state.uiScale) !== 100
+				|| state.contentSize !== ""
+				|| Object.keys(state.vars || {}).some(function (name) { var e = state.vars[name]; return e && (e.on === true || e.stack !== ""); })
+				|| (state.rules || []).length > 0;
+			var paused = state.master !== true ? "true" : undefined;
 
-				h("div", { className: "dfl-master" },
-					h("label", { className: "dfl-switch" },
-						h("input", {
-							type: "checkbox",
-							checked: state.master === true,
-							onChange: function (event) { patchState({ master: event.target.checked }); },
-						}),
-						h("span", { className: "dfl-switchLabel" }, "启用字体覆盖")),
+			return h("div", { className: "dfl-root" },
+				h("section", { className: "dfl-master" },
+					h("div", { className: "dfl-cardHead" },
+						h("label", { className: "dfl-switch" },
+							h("input", {
+								type: "checkbox",
+								checked: state.master === true,
+								onChange: function (event) { patchState({ master: event.target.checked }); },
+							}),
+							h("span", { className: "dfl-switchLabel" }, "启用字体覆盖")),
+						h("button", { type: "button", className: "dfl-btn", disabled: !hasOverrides, title: "包括高级槽位与自定义选择器规则", onClick: restoreDefaults }, "清除全部字体设置")),
+					h("p", { className: "dfl-desc" }, summary),
 					h("p", { className: "dfl-hint" }, "关闭后本插件完全不注入样式，回到 DSH 默认与官方「外观」里的字体设置。")),
 
                 h("section", { className: "dfl-catalog", "aria-label": "本机字体库" },
-                    h("div", { className: "dfl-pickerRow" },
-                        h("strong", null, "本机字体库"),
-                        h("button", { type: "button", className: "dfl-btn", disabled: loading, onClick: loadSystemFonts }, loading ? "正在读取…" : "读取 / 刷新本机字体"),
-                        h("button", { type: "button", className: "dfl-btn", onClick: function () {
-                            request.current++; sessionFonts = []; setSystemFonts([]); setLoading(false);
-                            setFontStatus('已清除本次读取的名单；已选字体配置不变。');
-                        } }, "清除已读取名单")),
+                    h("div", { className: "dfl-cardHead" },
+                        h("h3", { className: "dfl-cardTitle" }, "本机字体库"),
+                        h("div", { className: "dfl-btnGroup" },
+                            h("button", { type: "button", className: "dfl-btn", disabled: loading, onClick: loadSystemFonts }, loading ? "正在读取…" : "读取 / 刷新本机字体"),
+                            h("button", { type: "button", className: "dfl-btn", disabled: !loading && systemFonts.length === 0, onClick: function () {
+                                request.current++; sessionFonts = []; setSystemFonts([]); setLoading(false);
+                                setFontStatus('已清除本次读取的名单；已选字体配置不变。');
+                            } }, "清除已读取名单"))),
                     h("p", { className: "dfl-hint", role: "status" }, fontStatus),
                     h("p", { className: "dfl-hint" }, "仅在点击后读取，字体文件只在本页解析，不上传、不保存字体清单。中文为常用简繁汉字抽样；等宽检测全部可打印 ASCII（含空格、标点）。仅各已枚举字面均满足时归类，差异或读取失败归入未完整识别；不保证汉字双宽或变体实例。")),
-				h("div", { className: "dfl-global" },
+				h("section", { className: "dfl-global dfl-card", "data-paused": paused },
+					h("h3", { className: "dfl-cardTitle" }, "全局与等宽字体"),
 					h("div", { className: "dfl-field" },
 						h("span", { className: "dfl-fieldLabel" }, "全局字体（界面与会话正文）"),
 						h(FamilyPicker, {
@@ -324,10 +336,11 @@ var sessionFonts = [];
 							systemFonts: systemFonts,
 							onChange: function (value) { patchState({ globalMono: value, master: true }); },
 						})),
-					h("p", { className: "dfl-hint", role: "status" }, store.getError()),
+					store.getError() ? h("p", { className: "dfl-hint dfl-error", role: "status" }, store.getError()) : h("p", { className: "dfl-hint", role: "status", hidden: true }, ""),
 					h("p", { className: "dfl-hint" }, "这两项覆盖全部字号档位与 Markdown 各级的字体（它们默认都引用全局基座），所以日常只需要这两行。")),
 
-				h("div", { className: "dfl-scale" },
+				h("section", { className: "dfl-scale dfl-card", "data-paused": paused },
+					h("h3", { className: "dfl-cardTitle" }, "缩放与字号"),
 					h("div", { className: "dfl-field" },
 						h("span", { className: "dfl-fieldLabel" }, "界面整体缩放（文字与间距一起放大）"),
 						h("div", { className: "dfl-presets" },
@@ -342,25 +355,24 @@ var sessionFonts = [];
 							}))),
 					h("label", { className: "dfl-field" },
 						h("span", { className: "dfl-fieldLabel" }, "会话正文字号（px）"),
-						h("input", {
-							className: "dfl-input",
-							type: "number",
-							min: CONTENT_SIZE_MIN,
-							max: CONTENT_SIZE_MAX,
-							step: 1,
-							placeholder: "留空则用官方设置（默认 " + FONT_CONTENT_DEFAULT + "）",
-							value: state.contentSize,
-							onChange: function (event) { patchState({ contentSize: event.target.value, master: true }); },
-						})),
+						h("div", { className: "dfl-sizeRow" },
+							h("input", {
+								className: "dfl-input",
+								type: "number",
+								min: CONTENT_SIZE_MIN,
+								max: CONTENT_SIZE_MAX,
+								step: 1,
+								placeholder: "留空则用官方设置（默认 " + FONT_CONTENT_DEFAULT + "）",
+								value: state.contentSize,
+								onChange: function (event) { patchState({ contentSize: event.target.value, master: true }); },
+							}),
+							state.contentSize !== "" ? h("button", { type: "button", className: "dfl-btn", "aria-label": "还原正文字号", onClick: function () { patchState({ contentSize: "" }); } }, "还原") : null)),
 					h("p", { className: "dfl-hint" }, "整体缩放使用 CSS zoom 放大布局，界面文字、间距与图标一起放大；并非浏览器缩放，具体弹窗布局需按宿主核验。会话正文另有独立字号，也可用官方「外观 → 字号大小」。都是点一下即时生效。")),
-
-                h("div", { className: "dfl-actions" },
-                    h("button", { type: "button", className: "dfl-btn", title: "包括高级槽位与自定义选择器规则", onClick: restoreDefaults }, "清除全部字体设置")),
 
 				h(Fold, { className: "dfl-group" },
 					h("summary", null, "高级：逐部位微调",
-						h("span", { className: "dfl-count" }, " · " + (ROLE_SLOTS.length + SIZE_SLOTS.length + MARKDOWN_SLOTS.length) + " 个槽位"
-							+ (advancedVarCount + advancedRuleCount > 0 ? "，已启用 " + advancedVarCount + " 槽位 / " + advancedRuleCount + " 规则" : ""))),
+						h("span", { className: "dfl-count" }, (ROLE_SLOTS.length + SIZE_SLOTS.length + MARKDOWN_SLOTS.length) + " 个槽位"
+							+ (advancedVarCount + advancedRuleCount > 0 ? " · 已启用 " + advancedVarCount + " 槽位 / " + advancedRuleCount + " 规则" : ""))),
 					h("div", { className: "dfl-rows" },
 						h("p", { className: "dfl-hint" }, "高级项会压过上面的全局设置；不需要时保持关闭即可。"),
 						ROLE_SLOTS.map(function (slot) {
@@ -378,7 +390,7 @@ var sessionFonts = [];
 					h(SlotGroup, { title: "字号档位", slots: SIZE_SLOTS, state: state, onVar: onVar, systemFonts: systemFonts }),
 					h(SlotGroup, { title: "Markdown 各级", slots: MARKDOWN_SLOTS, state: state, onVar: onVar, systemFonts: systemFonts }),
 					h(Fold, { className: "dfl-group" },
-						h("summary", null, "自定义选择器规则", h("span", { className: "dfl-count" }, " · " + (state.rules || []).length + " 条")),
+						h("summary", null, "自定义选择器规则", h("span", { className: "dfl-count" }, (state.rules || []).length + " 条")),
 						h("div", { className: "dfl-rows" },
 							(state.rules || []).map(function (rule) {
 								return h("div", { className: "dfl-ruleRow", key: rule.id },

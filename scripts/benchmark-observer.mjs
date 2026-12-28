@@ -8,11 +8,11 @@
 import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 
-const bundle = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+const bundle = readFileSync(process.argv[2] || new URL('../lib/client.js', import.meta.url), 'utf8')
 
 const ROW = (variant, tool, summary) => `
 <div class="row" data-variant="${variant}" data-tool="${tool}" data-state="ok">
-  <div data-disclosure-header>
+  <div><div data-disclosure-header>
     <div data-disclosure-row>
       <span class="leading"></span>
       <span class="shimmer"><span class="content">
@@ -21,18 +21,18 @@ const ROW = (variant, tool, summary) => `
         <span class="summarySuffix">1KB</span>
       </span></span>
     </div>
-  </div>
+  </div></div>
 </div>`
 
 const OTHERS_ROW = (i, state, word) => `
 <div class="row" data-variant="others" data-tool="task${i}" data-state="${state}">
-  <div data-disclosure-header>
+  <div><div data-disclosure-header>
     <div data-disclosure-row>
       <span class="leading"></span>
       <span class="shimmer"><span class="content"><span class="shimmer"><span class="content"><span class="text">后台任务 #${i}</span></span></span>
-      <span class="summary"><span class="shimmer"><span class="content"><span class="text">步骤 ${i}/8 ${word}</span></span></span></span></span></span>
+      <span class="summary"><span class="shimmer"><span class="content"><span class="text">步骤 ${i} ${word}</span></span></span></span></span></span>
     </div>
-  </div>
+  </div></div>
 </div>`
 
 const MSG = (i) => `<p id="msg-${i}">第 ${i} 段消息：先跑 <code>npm run build</code>，再看 <code>src/core/engine.ts</code> 的输出，路径 <code>docs/guide.md</code> 有说明。</p>`
@@ -105,6 +105,15 @@ try {
       const chat = document.getElementById('chat'), tail = document.getElementById('tail').firstChild
       const live = document.getElementById('live'), rows = [...document.querySelectorAll('.workspace')]
       const others = [...chat.querySelectorAll('[data-variant="others"]')]
+      const completedRows = CSS.highlights.get('dshcp-st-ok')?.size || 0
+      const connected = Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get
+      stats.historyReads = 0
+      for (const owner of others.slice(6)) {
+        Object.defineProperty(owner.querySelector('[data-disclosure-row]'), 'isConnected', { get() {
+          if (stats.measuring) stats.historyReads++
+          return connected.call(this)
+        } })
+      }
       const replace = new URLSearchParams(location.search).get('stream') === 'replace'
       chat.scrollTop = chat.scrollHeight; await pause(120)
       stats.measuring = true; let running = true, last = performance.now(); const intervals = []
@@ -130,17 +139,20 @@ try {
       }
       await pause(450); running = false; stats.measuring = false
       intervals.sort((a, b) => a - b)
-      return { elapsedMs: performance.now() - started, ...stats, frameCount: intervals.length, p95FrameMs: intervals[Math.floor(intervals.length * .95)] || 0, maxFrameMs: intervals.at(-1) || 0 }
+      return { completedRows, elapsedMs: performance.now() - started, ...stats, frameCount: intervals.length, p95FrameMs: intervals[Math.floor(intervals.length * .95)] || 0, maxFrameMs: intervals.at(-1) || 0 }
     }, { rowSrc: ROW.toString(), msgSrc: MSG.toString() })
-    if (errors.length) console.error(name, errors)
+    if (errors.length) throw Error(name + ': ' + errors.join('\n'))
+    if (!process.argv[2] && result.historyReads) throw Error('Untouched status rows revisited: ' + result.historyReads)
+    if (settings?.rowTint && result.completedRows !== Math.floor(2 * Number(process.env.TOOL_GROUPS || 20) / 3)) throw Error('Unexpected status highlights: ' + result.completedRows)
     results.push({ name, ...result })
+    if (settings) await page.evaluate(() => window.dispose())
     await page.close()
   }
 } finally { await browser.close() }
 
 const base = results.find(r => r.name === 'none') || { observerMs: 0, rafMs: 0 }
-console.log(`scenario: 60 batches × 25ms; TOOL_GROUPS=${process.env.TOOL_GROUPS || 20} → tool rows=${(process.env.TOOL_GROUPS || 20) * 2}; 30 sidebar rows mutate per batch; STREAM=${process.env.STREAM || 'text'}`)
+console.log(`scenario: 60 batches × 25ms; TOOL_GROUPS=${process.env.TOOL_GROUPS || 20} → tool rows=${(process.env.TOOL_GROUPS || 20) * 3}; 30 sidebar rows mutate per batch; STREAM=${process.env.STREAM || 'text'}`)
 for (const r of results) {
   const d = r.name === 'none' ? 0 : r.observerMs + r.rafMs - base.observerMs - base.rafMs
-  console.log(`${r.name.padEnd(7)} obs=${r.observerMs.toFixed(1)}ms/max${r.observerMaxMs.toFixed(2)} raf=${r.rafMs.toFixed(1)}ms/max${r.rafMaxMs.toFixed(2)} (+${d.toFixed(1)} vs none) rec=${r.observerRecords} qsa=${r.qsa} closest=${r.closest} matches=${r.matches} contains=${r.contains} hl+${r.hlAdds}/-${r.hlDels} frame p95=${r.p95FrameMs.toFixed(1)} max=${r.maxFrameMs.toFixed(1)}`)
+  console.log(`${r.name.padEnd(7)} obs=${r.observerMs.toFixed(1)}ms/max${r.observerMaxMs.toFixed(2)} raf=${r.rafMs.toFixed(1)}ms/max${r.rafMaxMs.toFixed(2)} (+${d.toFixed(1)} vs none) rec=${r.observerRecords} qsa=${r.qsa} closest=${r.closest} matches=${r.matches} contains=${r.contains} completed=${r.completedRows} historyReads=${r.historyReads} hl+${r.hlAdds}/-${r.hlDels} frame p95=${r.p95FrameMs.toFixed(1)} max=${r.maxFrameMs.toFixed(1)}`)
 }

@@ -27,6 +27,29 @@ async function fixture(enabled, reducedMotion = 'no-preference') {
     localStorage.setItem('dsh-code-pill.settings.v1', JSON.stringify({ version: 1, displaySmooth: enabled }))
     const h = React.createElement
     const port = document.getElementById('port')
+    const observers = new Set(), frames = new Set(), portListeners = new Set()
+    for (const name of ['MutationObserver', 'ResizeObserver']) {
+      window[name] = class extends window[name] {
+        observe(...args) { super.observe(...args); observers.add(this) }
+        disconnect() { observers.delete(this); super.disconnect() }
+      }
+    }
+    const raf = requestAnimationFrame.bind(window), cancel = cancelAnimationFrame.bind(window)
+    window.requestAnimationFrame = callback => {
+      const id = raf(time => { frames.delete(id); callback(time) })
+      frames.add(id)
+      return id
+    }
+    window.cancelAnimationFrame = id => { frames.delete(id); cancel(id) }
+    for (const target of [port, window]) {
+      const add = target.addEventListener.bind(target), remove = target.removeEventListener.bind(target)
+      target.addEventListener = (type, callback, options) => {
+        if (['wheel', 'pointerdown', 'pointerup', 'pointercancel', 'scroll'].includes(type)) portListeners.add(callback)
+        add(type, callback, options)
+      }
+      target.removeEventListener = (type, callback, options) => { portListeners.delete(callback); remove(type, callback, options) }
+    }
+    window.resources = () => [observers.size, frames.size, portListeners.size]
     // 宿主的跟随意图写在会话根上（真实宿主用 data-chat-following-tail），
     // 插件据此判断滚动所有权归谁：宿主在跟随时插件不再写 scrollTop。
     window.hostFollow = true
@@ -36,6 +59,7 @@ async function fixture(enabled, reducedMotion = 'no-preference') {
     const scrollTopDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')
     let insideHost = false
     Object.defineProperty(port, 'scrollTop', {
+      configurable: true,
       get() { return scrollTopDesc.get.call(this) },
       set(value) {
         window.scrollWrites.push({ value: Math.round(value), host: insideHost })
@@ -58,16 +82,19 @@ async function fixture(enabled, reducedMotion = 'no-preference') {
           // 思考区用宿主语义属性标记：它由 think-ink 负责刷入，平滑不得截断同一节点。
           : block.kind === 'think'
             ? h('div', { key: index, className: 'probe-think', 'data-variant': 'think', 'data-state': props.node.data.status },
-              h('div', { 'data-markdown-variant': 'compact', 'data-streaming': '' }, block.text))
+              h('span', { 'data-streaming': '' }, block.text),
+              h('div', { 'data-markdown-variant': 'compact' }, block.text))
             : h('div', { key: index }, block.text))
         : text
       return h('div',
         { 'data-chat-following-tail': window.hostFollow ? '' : undefined, id: 'follow-root' },
-        h('div', { id: 'message', 'data-state': props.node.data.status }, body))
+        h('div', { id: 'message', 'data-state': props.node.data.status,
+          'data-streaming': props.node.data.status === 'running' || undefined }, body))
     }
     const entry = { options: { key: 'assistant-step' }, component: Assistant }
     const disposers = []
     const listeners = new Map()
+    window.slotListeners = () => listeners.get('slots/changed')?.size || 0
     const slots = {
       entries(name) { return name === 'conversation.chat.node' ? [entry] : [] },
       inject(name, callback) { return callback() },
@@ -154,6 +181,92 @@ async function fixture(enabled, reducedMotion = 'no-preference') {
 const HISTORY = Array.from({ length: 18 }, (_, i) => `历史第 ${i + 1} 行，已有内容保持原样，不进入新的显示队列。`).join('\n')
 
 try {
+  // RC1 的 ChatView、AssistantMarkdown 和 ReasoningRow 同屏。使用真实 React 和结构替身。
+  const rc = await fixture(true)
+  try {
+    const probe = await rc.page.evaluate(async () => {
+      window.setConfig({ displaySmooth: true, thinkRainbow: true })
+      window.setHostFollow(false) // 不再用夹具的内层标记，实际意图在外层 ChatView。
+      const chat = document.getElementById('chat'), port = document.getElementById('port')
+      chat.setAttribute('data-chat-flow', '')
+      const view = document.createElement('div')
+      view.setAttribute('data-chat-following-tail', '')
+      port.append(view); view.append(chat)
+      const blocks = (text, thought) => [{ kind: 'text', text }, { kind: 'think', text: thought }, { kind: 'code', text: text ? 'x = 2' : '' }]
+      window.renderBlocks('running', blocks('', ''))
+      await window.settle()
+      const reply = document.querySelector('#message > div:first-child')
+      const answer = '流式回答🚀'.repeat(75)
+      const thought = 'checking the plan'
+      window.renderBlocks('running', blocks(answer, thought))
+      await Promise.resolve()
+      const node = reply.firstChild
+      const snapshot = {
+        streaming: !!reply.closest('[data-streaming]'),
+        held: document.querySelector('pre').hasAttribute('data-dshcp-smooth-hold'),
+        visibility: getComputedStyle(document.querySelector('pre')).visibility,
+        first: node.length, thought: [...document.querySelectorAll('.probe-think > *')].map(el => el.textContent),
+        ink: document.querySelectorAll('.probe-think [data-dshcp-ink]').length,
+        inkRanges: [...CSS.highlights].filter(([key]) => key.startsWith('dshcp-ink-')).reduce((n, [, h]) => n + h.size, 0),
+        reads: 0, splitChars: 0, joinedChars: 0, badUnicode: false,
+      }
+      for (const key of ['scrollTop', 'scrollHeight', 'clientHeight']) {
+        const desc = Object.getOwnPropertyDescriptor(Element.prototype, key)
+        Object.defineProperty(port, key, {
+          get() { snapshot.reads++; return desc.get.call(this) },
+          set(value) { window.scrollWrites.push(value); desc.set.call(this, value) },
+        })
+      }
+      const from = Array.from, join = Array.prototype.join
+      Array.from = function (input, ...args) {
+        if (typeof input === 'string') snapshot.splitChars += input.length
+        return from.call(this, input, ...args)
+      }
+      Array.prototype.join = function (separator) {
+        const result = join.call(this, separator)
+        if (separator === '' && this.length && typeof this[0] === 'string' && answer.includes(result)) snapshot.joinedChars += result.length
+        return result
+      }
+      // 同值提交后再次追加，只能拆分新增的尾部。
+      node.nodeValue = answer
+      await Promise.resolve()
+      node.nodeValue = answer + '尾文🚀'
+      await Promise.resolve()
+      for (let i = 0; i < 8; i++) {
+        await new Promise(requestAnimationFrame)
+        if (!node.data.isWellFormed() || !answer.startsWith(node.data)) snapshot.badUnicode = true
+        if (i === 4) port.dispatchEvent(new PointerEvent('pointerdown'))
+        port.dispatchEvent(new Event('scroll'))
+        if (i === 5) window.dispatchEvent(new PointerEvent('pointerup'))
+      }
+      Array.from = from; Array.prototype.join = join
+      return { ...snapshot, shown: node.length, identity: reply.firstChild === node, writes: window.scrollWrites }
+    })
+    assert.equal(probe.streaming, true)
+    assert.equal(probe.held, true)
+    assert.equal(probe.visibility, 'hidden', '空代码块本身也要隐藏绘制')
+    assert.equal(probe.first, 0, 'data-streaming 的回答根仍进入平滑')
+    assert.deepEqual(probe.thought, ['checking the plan', 'checking the plan'])
+    assert.equal(probe.ink, 2)
+    assert.ok(probe.inkRanges > 0, '思考摘要和展开区正常刷入')
+    assert.equal(probe.reads, 0, '宿主跟随时 RAF 和 scroll 事件均不读取布局')
+    assert.deepEqual(probe.writes, [])
+    assert.ok(probe.shown > 0 && probe.shown < 450)
+    assert.equal(probe.joinedChars, probe.shown, '揭示帧只拼接新码点')
+    assert.equal(probe.splitChars, '尾文🚀'.length, '重复提交和追加都不重新拆分已登记的正文')
+    assert.equal(probe.identity, true)
+    assert.equal(probe.badUnicode, false)
+    await rc.page.emulateMedia({ reducedMotion: 'reduce' })
+    await rc.page.waitForFunction(() => window.entry.component === window.hostAssistant)
+    assert.equal(await rc.page.evaluate(() => window.slotListeners()), 0, '减少动态效果时撤销 slots/changed')
+    assert.deepEqual(await rc.page.evaluate(() => {
+      const restored = window.visibleText() === '流式回答🚀'.repeat(75) + '尾文🚀' + 'checking the plan'.repeat(2) + 'x = 2'
+      window.cleanup()
+      return [restored, document.querySelectorAll('[data-dshcp-smooth-hold], [data-dshcp-ink]').length, window.resources()]
+    }), [true, 0, [0, 0, 0]], '运行中切换减少动态效果并卸载，所有资源和文字均恢复')
+    assert.deepEqual(rc.errors, [])
+  } finally { await rc.context.close() }
+
   // 默认关闭：不包装宿主组件，网络分块仍按原路径立即呈现。
   const off = await fixture(false)
   await off.page.evaluate(history => window.renderNode('running', history), HISTORY)
@@ -161,6 +274,7 @@ try {
   await off.page.evaluate(chunk => window.appendText(chunk), offChunk)
   await off.page.evaluate(() => window.settle())
   assert.equal(await off.page.locator('[data-dshcp-smooth-root]').count(), 0)
+  assert.equal(await off.page.evaluate(() => window.slotListeners()), 0)
   assert.equal(await off.page.evaluate(() => window.visibleText()), HISTORY + offChunk)
   await off.page.evaluate(() => { window.cleanup(); window.unmount() })
   assert.deepEqual(off.errors, [])
@@ -178,6 +292,32 @@ try {
       return window.entry.component === before
     })
     assert.equal(stableWrapper, true, '重复配置通知不叠加包装层')
+    assert.equal(await page.evaluate(() => window.slotListeners()), 1)
+
+    // 没有滚动端口时，结算布局效果也必须接住尚未送达观察器的最后一批。
+    const tailCommit = await page.evaluate(async () => {
+      window.renderIsolated('running', '')
+      window.appendIsolated('settled', '最后的块🚀'.repeat(16))
+      await Promise.resolve()
+      return window.isolatedHost.textContent
+    })
+    assert.equal(tailCommit, '', '同一提交的尾文仍由收尾队列揭示')
+    await page.waitForFunction(() => window.isolatedHost.textContent === '最后的块🚀'.repeat(16))
+    await page.evaluate(() => window.clearIsolated())
+    const cleared = await page.evaluate(async () => {
+      window.renderIsolatedStream('running', '尚未揭示的正文')
+      await Promise.resolve()
+      const node = window.isolatedHost.firstChild
+      const before = node.data
+      node.nodeValue = ''
+      window.setConfig({ displaySmooth: false })
+      const after = node.data
+      window.clearIsolated()
+      window.setConfig({ displaySmooth: true })
+      window.renderNode('running', window.currentNode.data.blocks[0].text)
+      return [before, after]
+    })
+    assert.deepEqual(cleared, ['', ''], '可见前缀为空时，关闭不能撤销同批宿主清空')
 
     // 同一批内宿主连续提交：中间值不能覆盖缓冲，尾文必须保留。
     const base = 'A'.repeat(121)
@@ -571,6 +711,7 @@ try {
     // 关闭时块级保持标记必须一并撤下，不能留下被隐藏的格式。
     await page.evaluate(() => window.setConfig({ displaySmooth: false }))
     assert.equal(await page.evaluate(() => window.visibleText()), await page.evaluate(() => window.currentNode.data.blocks[0].text), '关闭立即恢复完整文字')
+    assert.equal(await page.evaluate(() => window.slotListeners()), 0, '关闭释放 slots/changed')
     assert.equal(await page.evaluate(() => document.querySelectorAll('[data-dshcp-smooth-hold]').length), 0, '关闭后不残留块级保持标记')
     await page.evaluate(() => window.renderNode(window.currentNode.data.status, window.currentNode.data.blocks[0].text))
     assert.equal(await page.locator('[data-dshcp-smooth-root]').count(), 0)
@@ -587,6 +728,7 @@ try {
     const beforeDispose = await page.evaluate(() => window.visibleText())
     await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 350)))
     assert.equal(await page.evaluate(() => window.visibleText()), beforeDispose, '卸载后没有迟到帧')
+    assert.deepEqual(await page.evaluate(() => window.resources()), [0, 0, 0], '回退端口也释放 observer、RAF 与滚动监听')
     await page.evaluate(() => window.unmount())
     assert.deepEqual(errors, [])
   } finally { await context.close() }
